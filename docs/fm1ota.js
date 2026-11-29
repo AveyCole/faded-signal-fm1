@@ -91,7 +91,8 @@ const FM1 = (() => {
           const t = setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); r(null); }, ms); }); },
       drain() { q.length = 0; },
       get lost() { return inp.state === "disconnected"; },
-      close() { inp.removeEventListener("midimessage", on); },
+      close() { inp.removeEventListener("midimessage", on);   // Windows MIDI ports are exclusive: really let go
+        try { inp.close(); } catch (_) {} try { out.close(); } catch (_) {} },
     }; }
   function pairOut(inp) { const outs = [...access.outputs.values()];
     const base = s => s.replace(/\s+\d+$/, "");
@@ -112,7 +113,9 @@ const FM1 = (() => {
     }
     return null; }
   async function waitFor(want, secs) { const end = Date.now() + secs * 1000;
-    while (Date.now() < end) { const d = await find(want); if (d) return d; await sleep(1000); } return null; }
+    while (Date.now() < end) {
+      try { await init(); } catch (_) {}   // the FM-1 re-enumerates (as "... Update"): get a fresh port list
+      const d = await find(want); if (d) return d; await sleep(1000); } return null; }
   async function serve(link, image, finish, idle, progress) {
     let served = 0, last = Date.now();
     for (;;) {
@@ -140,13 +143,13 @@ const FM1 = (() => {
       if (!r.finished) throw new Error("the FM-1 stopped answering; nothing was written");
       step("switching to update mode…"); await sleep(3000);
       ota = await waitFor(i => i.loader, 30);
-      if (!ota) throw new Error("the update loader did not appear. Replug the USB cable and press install again");
+      if (!ota) throw new Error("the update loader did not appear. Replug the USB cable and press connect, then install again");
     }
     step("writing", 0);
     ota.link.send(UPGRADE); await sleep(2000);
     const w = await serve(ota.link, image, FINISH_WRITE, 180, end => step("writing", Math.min(99, Math.floor(end * 100 / image.length))));
     ota.link.close();
-    if (!w.finished) throw new Error("the loader stopped. Replug the USB cable and press install again to finish");
+    if (!w.finished) throw new Error("the loader stopped. Replug the USB cable and press connect, then install again to finish");
     step("writing", 100);
     step("restarting…"); await sleep(3000);
     const back = await waitFor(i => !i.loader, 40);
