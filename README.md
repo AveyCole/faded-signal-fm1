@@ -13,6 +13,8 @@ A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
 
 ## Install
 
+**Easiest:** the [web flasher](https://aveycole.github.io/faded-signal-fm1/) (Chrome / Edge, plug the FM-1 in, press two buttons).
+
 Grab `faded-signal.fwsc` from the [Releases](../../releases) page and install it with the
 [FM-1 Firmware Hub](https://thefirmwarehub.com) (Chrome / Edge), or:
 
