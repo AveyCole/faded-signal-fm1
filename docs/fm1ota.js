@@ -142,7 +142,8 @@ const FM1 = (() => {
       dev.link.close();
       if (!r.finished) throw new Error("the FM-1 stopped answering; nothing was written");
       step("switching to update mode…"); await sleep(3000);
-      ota = await waitFor(i => i.loader, 30);
+      step("switching to update mode… (windows can take a minute to notice it, hang on)");
+      ota = await waitFor(i => i.loader, 120);
       if (!ota) throw new Error("the update loader did not appear. Replug the USB cable and press connect, then install again");
     }
     step("writing", 0);
@@ -152,7 +153,7 @@ const FM1 = (() => {
     if (!w.finished) throw new Error("the loader stopped. Replug the USB cable and press connect, then install again to finish");
     step("writing", 100);
     step("restarting…"); await sleep(3000);
-    const back = await waitFor(i => !i.loader, 40);
+    const back = await waitFor(i => !i.loader, 120);
     if (!back) throw new Error("the FM-1 did not come back: power-cycle it");
     back.link.close();
     if (back.id.text !== product) throw new Error(`written, but the FM-1 reports ${back.id.text}`);
