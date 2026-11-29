@@ -1,0 +1,22 @@
+# Faded Signal for FM-1 on the host (tests/host.c): a degree, a chord, the beat with a melody, a preset change, a page
+1000 shot
+1500 keys 0x1
+2600 keys 0x0
+2800 keys 0x2
+4800 keys 0x0
+4900 shot
+5000 btn 12
+5200 keys 0x80
+6000 keys 0x0
+6200 keys 0x200
+7000 keys 0x0
+7200 keys 0x800
+8200 keys 0x0
+8300 shot
+9000 btn 12
+9500 enc 6 1
+9700 keys 0x10
+11000 keys 0x0
+11200 btn 4
+11400 shot
+12500 end
