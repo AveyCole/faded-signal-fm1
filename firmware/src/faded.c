@@ -7,7 +7,11 @@
  *   PRESETS    the sound: Faded Pad, Tape Lead, Hexagon Bells, Sunday Organ, Broken VHS, Low Sun Bass
  *   ALGORITHM  the scale (18, as the 3DS app)      SELECT  the page
  *   KNOB 1-4   the page's four: TONE (EDIT), FILTER (LFO), ENVELOPE (ENV), TAPE (FX); GLOBAL (GLO): key, tempo, MIDI
- *   PLAY       the lo-fi beat on / off            OCT- OCT+  the octave        SAVE  save now (else 2 s after a change)
+ *   PLAY       the groove on / off, from any page  OCT- OCT+  the octave      SAVE  save now (else 2 s after a change)
+ *   SEQ        the GROOVE page (again: back): white keys the 16 steps, black keys 1-6 mute the tracks, ALGORITHM
+ *              the track, PRESETS the kit, SEL the knobs' bank (PITCH DECAY COLOR SHAPE / VOL PAN SWING TEMPO),
+ *              ARP clears the track; hold a step on HEX / CHORD: KNOB 1 its note, 2 its length, 3 back to SHAPE's chord
+ *   REC        SEQ REC: what you play (a note: HEX, a chord: CHORD) goes into the groove, on the step heard
  *   MIDI in    notes (chromatic), the pedal, the bend, the mod wheel; USB audio out
  *
  * The sound is fs_dsp.h: Faded Signal's synth in integers (the chip has no FPU). tests/host.c runs this on a computer:
@@ -30,11 +34,13 @@ static void fs_midi_note(uint32_t on, uint32_t note);
 static void fs_all_off(void);
 #include "kit_midi.h"
 #include "fs_dsp.h"
+static void rec_on(uint32_t note);
+static void rec_off(uint32_t note);
 static void fs_midi_note(uint32_t on, uint32_t note)
 {
     if (note > 127u) return;
-    if (on) fs_on((uint16_t)(0x400u + note), (uint8_t)note);
-    else fs_off((uint16_t)(0x400u + note));
+    if (on) { fs_on((uint16_t)(0x400u + note), (uint8_t)note); rec_on(note); }
+    else { fs_off((uint16_t)(0x400u + note)); rec_off(note); }
 }
 
 static volatile uint32_t render_pct;            /* the render's share of a block's time, % (GLOBAL shows it) */
@@ -81,9 +87,9 @@ static const scale_t SCALE[] = {
 #define NSCALE (sizeof SCALE / sizeof SCALE[0])
 static const char *const NOTE_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
-/* the pages: four parameters each (GLOBAL: its own) */
-enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, NPAGE };
-static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL"};
+/* the pages: four parameters each (GLOBAL, GROOVE: their own) */
+enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, NPAGE };
+static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE"};
 static const int8_t PAGE_P[4][4] = {
     {P_WAVE, P_DETUNE, P_SUB, P_CHORUS},
     {P_CUTOFF, P_RESO, P_ENVAMT, -1},
@@ -100,12 +106,11 @@ static struct {
     uint8_t p[P_NPARAM], pad[2];
 } set;
 
-static void load_preset(uint32_t i)
+static void load_preset(uint32_t i)              /* (the tempo stays: the groove's) */
 {
     uint32_t k;
     set.preset = (uint8_t)(i % NPRESET);
     for (k = 0; k < P_NPARAM; k++) set.p[k] = PRESET[set.preset].p[k];
-    set.bpm = PRESET[set.preset].bpm;
 }
 static void set_check(void)
 {
@@ -115,17 +120,19 @@ static void set_check(void)
     if (set.root > 11u) set.root = 2;
     if (set.oct < 1u || set.oct > 6u) set.oct = 3;
     set.mode &= 1u;
-    if (set.bpm < 40u || set.bpm > 200u) set.bpm = 84;
+    if (set.bpm < 40u || set.bpm > 200u) set.bpm = 88;
     if (set.ch > 16u) set.ch = 0;
     for (k = 0; k < P_NPARAM; k++) if (set.p[k] > 127u) set.p[k] = 64;
 }
 static void set_load(void)
 {
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
-        set.ver = SET_VER; set.scale = 0; set.root = 2; set.oct = 3; set.mode = 0; set.ch = 0;
+        set.ver = SET_VER; set.scale = 0; set.root = 2; set.oct = 3; set.mode = 0; set.ch = 0; set.bpm = 88;
         load_preset(0);
     }
     set_check();
+    if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) fs_groove_default();   /* the groove: blob 0 */
+    fs_groove_check();
 }
 static void set_apply(void)                      /* the settings into the sound */
 {
@@ -133,6 +140,9 @@ static void set_apply(void)                      /* the settings into the sound 
     for (k = 0; k < P_NPARAM; k++) fs_p[k] = set.p[k];
     fs_bpm = set.bpm;
     midi_ch = set.ch;
+    fs_dia_root = set.root;                      /* CHORD's IN KEY: the key and the scale */
+    for (k = 0; k < SCALE[set.scale].n; k++) fs_dia_iv[k] = SCALE[set.scale].iv[k];
+    fs_dia_n = SCALE[set.scale].n;
 }
 
 /* ---- the keys */
@@ -277,6 +287,110 @@ static void draw_scope(uint32_t beat_on, uint32_t step)
     cv_blit(0, 178);
 }
 
+/* ---- SEQ REC (the 3DS app's): notes struck within 80 ms are one take; let go, a note goes to HEX, two or more to
+ * CHORD as the chord played, on the step heard, as long as they were held */
+#define JOIN_MS 80u
+static uint32_t rec_arm, g_dirty;
+static struct { uint32_t open, t0, n, held, early; int32_t step; uint8_t note[G_CHORD_MAX]; } take;
+static void take_commit(void)
+{
+    uint32_t n = take.n, i, j, len, t, ms;
+    int32_t s = take.step;
+    if (!n || s < 0) return;
+    for (i = 1; i < n; i++)                      /* low to high */
+        for (j = i; j && take.note[j - 1u] > take.note[j]; j--) {
+            uint8_t x = take.note[j]; take.note[j] = take.note[j - 1u]; take.note[j - 1u] = x;
+        }
+    ms = fm1_ms - take.t0;                       /* how long it was held, in steps (a 16th: 15000 / bpm ms) */
+    len = (ms * fs_bpm + 7500u) / 15000u;
+    len = len < 1u ? 1u : len > G_NS ? G_NS : len;
+    t = n == 1u ? M_HEX : M_CHORD;
+    fs_g.note[t - M_HEX][s] = take.note[0];
+    fs_g.len[t - M_HEX][s] = (uint8_t)len;
+    if (t == M_CHORD) {
+        fs_g.nv[s] = (uint8_t)n;
+        for (i = 0; i < n; i++) fs_g.iv[s][i] = (int8_t)(take.note[i] - take.note[0]);
+    }
+    fs_g.steps[t] |= (uint16_t)(1u << s);
+    if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
+    g_dirty = 1;
+}
+static void rec_on(uint32_t note)
+{
+    if (!rec_arm || !fs_play || fs_gstep < 0) return;
+    if (take.open && fm1_ms - take.t0 > JOIN_MS) return;   /* (a late note of a take: it sounds, unrecorded) */
+    if (!take.open) {
+        take.open = 1; take.t0 = fm1_ms; take.n = take.held = 0;
+        take.early = fs_gfrac >= 512u;           /* nearer the next step than this one */
+        take.step = take.early ? (fs_gstep + 1) % (int32_t)G_NS : fs_gstep;
+    }
+    if (take.n < G_CHORD_MAX) take.note[take.n++] = (uint8_t)note;
+    take.held++;
+}
+static void rec_off(uint32_t note)
+{
+    (void)note;
+    if (!take.open) return;
+    if (take.held) take.held--;
+    if (!take.held) { take_commit(); take.open = 0; }
+}
+
+/* ---- the GROOVE page: the six tracks' 16 steps, the playhead, the track's four (or the held step's) */
+static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD"};
+static const char *const G_PNAME[2][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "SWING", "TEMPO"}};
+static uint32_t g_track = M_KICK, g_bank;
+static int32_t g_held = -1;                      /* a step key held (HEX / CHORD: its note and length on the knobs) */
+static void note_name(char *s, uint32_t n) { put_u(put(s, NOTE_NAME[n % 12u]), n / 12u - 1u); }
+static void draw_groove(int32_t ps)
+{
+    uint32_t t, s;
+    cv_begin(240, 92, C_BG);
+    for (t = 0; t < G_NT; t++) {
+        int32_t y = 2 + (int32_t)t * 15;
+        uint32_t muted = fs_g.mute >> t & 1u;
+        cv_text(2, y - 1, &FONT_S, G_TNAME[t], t == g_track ? C_ACC : muted ? C_BAR : C_FAINT);
+        for (s = 0; s < G_NS; s++) {
+            uint32_t on = fs_g.steps[t] >> s & 1u;
+            uint16_t c = on ? (muted ? C_FAINT : t == g_track ? C_ACC : C_TEAL) : C_BAR;
+            if ((int32_t)s == ps) c = on ? C_CREAM : C_FAINT;
+            cv_rect(36 + (int32_t)s * 13, y, 11, 12, c);
+        }
+    }
+    cv_blit(0, 84);
+}
+static void draw_gparams(void)
+{
+    uint32_t c, v;
+    char s[16];
+    cv_begin(240, 60, C_BG);
+    for (c = 0; c < 4u; c++) {
+        int32_t x = (int32_t)c * 60;
+        const char *name = G_PNAME[g_bank][c];
+        s[0] = 0;
+        if (g_held >= 0 && g_track >= M_HEX && g_bank == 0u) {   /* the held step */
+            uint32_t h = g_track - M_HEX;
+            static const char *const HN[4] = {"NOTE", "LENGTH", "CHORD", ""};
+            name = HN[c];
+            if (c == 0u) { v = fs_step_note(g_track, (uint32_t)g_held); note_name(s, v); }
+            else if (c == 1u) { v = fs_step_len(g_track, (uint32_t)g_held); put_u(s, v); v = v * 127u / G_NS; }
+            else if (c == 2u && g_track == M_CHORD) { put(s, fs_g.nv[g_held] ? "PLAYED" : "SHAPE"); v = fs_g.nv[g_held] ? 127u : 0u; }
+            else continue;
+            (void)h;
+        } else if (g_bank == 0u) {
+            v = fs_g.prm[g_track][c];
+            if (c == 0u && g_track >= M_HEX) note_name(s, v); else put_u(s, v);
+        } else if (c < 2u) { v = fs_g.prm[g_track][G_VOL + c]; put_u(s, v); }
+        else if (c == 2u) { put_u(s, fs_g.swing); v = (fs_g.swing - 50u) * 127u / 25u; }
+        else { put_u(s, set.bpm); v = (set.bpm - 40u) * 127u / 160u; }
+        cv_text(x + (60 - text_w(&FONT_S, name)) / 2, 6, &FONT_S, name, C_FAINT);
+        cv_text(x + (60 - text_w(&FONT_S, s)) / 2, 24, &FONT_S, s, C_CREAM);
+        cv_rect(x + 8, 46, 44, 6, C_BAR);
+        cv_rect(x + 8, 46, (int32_t)(v * 44u / 127u), 6, C_TEAL);
+    }
+    cv_blit(0, 178);
+}
+static const int8_t BLACK_IDX[27] = {-1, 0, -1, 1, -1, 2, -1, -1, 3, -1, 4, -1, -1, 5, -1, 6, -1, 7, -1, -1, 8, -1, 9, -1, -1, 10, -1};
+
 /* ---- MIDI in: from the main loop, and from app_idle while the screen draws (idle_ok) */
 static uint32_t idle_ok;
 static void app_idle(void)
@@ -290,6 +404,7 @@ static void app_main(void)
 {
     uint32_t prev = 0, k, t_change = 0, dirty = 0, page = PG_TONE, scope_t = 0;
     uint32_t name_drawn = ~0u, info_drawn = ~0u, page_drawn = ~0u, page_sig = ~0u;
+    uint32_t page_back = PG_TONE, page_was = PG_TONE, gdirty = 0, gp_drawn = 0;
     set_load();
     set_apply();
     draw_head();
@@ -306,15 +421,32 @@ static void app_main(void)
         up = prev & ~keys;
         prev = keys;
         for (k = 0; k < 27u; k++) {
-            if (up >> k & 1u) key_up(k);
-            if (down >> k & 1u) key_down(k);
+            if (up >> k & 1u) {
+                key_up(k);                       /* (a note started on another page ends) */
+                if (!black_key(k) && g_held == (int32_t)WHITE_OF[k]) g_held = -1;
+            }
+            if (!(down >> k & 1u)) continue;
+            if (page != PG_GROOVE) { key_down(k); continue; }
+            if (!black_key(k)) {                 /* a step: on / off, and held (HEX / CHORD: the knobs edit it) */
+                fs_g.steps[g_track] ^= (uint16_t)(1u << WHITE_OF[k]);
+                g_held = WHITE_OF[k];
+                g_dirty = 1;
+            } else if (BLACK_IDX[k] < (int8_t)G_NT) {   /* black keys 1-6: the tracks' mutes */
+                fs_g.mute ^= (uint8_t)(1u << BLACK_IDX[k]);
+                g_dirty = 1;
+            }
         }
 
         b = fm1_input_edges(&rel);               /* buttons pressed since the last call */
         if (b & (1u << BTN_OCT_DOWN) && set.oct > 1u) { set.oct--; chg = 1; }
         if (b & (1u << BTN_OCT_UP) && set.oct < 6u) { set.oct++; chg = 1; }
-        if (b & (1u << BTN_SEL)) { set.mode ^= 1u; chg = 1; }
-        if (b & (1u << BTN_PLAY)) fs_beat_on ^= 1u;
+        if (b & (1u << BTN_SEL)) {
+            if (page == PG_GROOVE) g_bank ^= 1u;  /* GROOVE: the knobs' other four */
+            else { set.mode ^= 1u; chg = 1; }
+        }
+        if (b & (1u << BTN_PLAY)) fs_play ^= 1u;  /* the groove, from any page */
+        if (b & (1u << BTN_REC)) rec_arm ^= 1u;   /* SEQ REC */
+        if (b & (1u << BTN_SEQ)) { if (page == PG_GROOVE) page = page_back; else { page_back = page; page = PG_GROOVE; } }
         if (b & (1u << BTN_EDIT)) page = PG_TONE;
         if (b & (1u << BTN_LFO)) page = PG_FILTER;
         if (b & (1u << BTN_ENV)) page = PG_ENV;
@@ -322,17 +454,38 @@ static void app_main(void)
         if (b & (1u << BTN_GLO)) page = page == PG_GLOBAL ? PG_TONE : PG_GLOBAL;
         if (b & (1u << BTN_HOME)) page = PG_TONE;
         if (b & (1u << BTN_SAVE)) { t_change = fm1_ms - 2001u; dirty = 1; }
-        if ((e = fm1_enc_take(ENC_SELECT)) != 0) page = (uint32_t)clampi((int32_t)page + e, 0, NPAGE - 1);
+        if (page == PG_GROOVE && (b & (1u << BTN_ARP))) { fs_g.steps[g_track] = 0; g_dirty = 1; }   /* clear the track */
+        if (page == PG_GROOVE && page_was != PG_GROOVE)   /* (the notes the keys were holding end) */
+            for (k = 0; k < 27u; k++) key_up(k);
+        page_was = page;
+        if ((e = fm1_enc_take(ENC_SELECT)) != 0 && page != PG_GROOVE) page = (uint32_t)clampi((int32_t)page + e, 0, PG_GLOBAL);
         if ((e = fm1_enc_take(ENC_PRESETS)) != 0) {
-            load_preset((uint32_t)(((int32_t)set.preset + e) % (int32_t)NPRESET + (int32_t)NPRESET));
-            chg = 1;
+            if (page == PG_GROOVE) { fs_groove_kit((uint32_t)(((int32_t)fs_g.kit + e) % (int32_t)G_NKIT + (int32_t)G_NKIT)); g_dirty = 1; }
+            else { load_preset((uint32_t)(((int32_t)set.preset + e) % (int32_t)NPRESET + (int32_t)NPRESET)); chg = 1; }
         }
         if ((e = fm1_enc_take(ENC_ALGORITHM)) != 0) {
-            set.scale = (uint8_t)(((int32_t)set.scale + e) % (int32_t)NSCALE + (int32_t)NSCALE) % NSCALE;
-            chg = 1;
+            if (page == PG_GROOVE) g_track = (uint32_t)clampi((int32_t)g_track + e, 0, G_NT - 1);
+            else { set.scale = (uint8_t)(((int32_t)set.scale + e) % (int32_t)NSCALE + (int32_t)NSCALE) % NSCALE; chg = 1; }
         }
         for (k = 0; k < 4u; k++) {
             if ((e = fm1_enc_take(ENC_KNOB1 + k)) == 0) continue;
+            if (page == PG_GROOVE) {
+                if (g_held >= 0 && g_track >= M_HEX && g_bank == 0u) {   /* the held step: note, length, chord */
+                    uint32_t h = g_track - M_HEX, s = (uint32_t)g_held;
+                    if (k == 0u) fs_g.note[h][s] = (uint8_t)clampi((int32_t)fs_step_note(g_track, s) + e, 24, 108);
+                    else if (k == 1u) fs_g.len[h][s] = (uint8_t)clampi((int32_t)fs_step_len(g_track, s) + e, 1, G_NS);
+                    else if (k == 2u && g_track == M_CHORD) fs_g.nv[s] = 0;   /* the SHAPE's chord again */
+                } else if (g_bank == 0u) {
+                    uint8_t *p = &fs_g.prm[g_track][k];
+                    *p = (uint8_t)clampi((int32_t)*p + (k == 0u && g_track >= M_HEX ? e : e * 2), 0, 127);
+                } else if (k < 2u) {
+                    uint8_t *p = &fs_g.prm[g_track][G_VOL + k];
+                    *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
+                } else if (k == 2u) fs_g.swing = (uint8_t)clampi((int32_t)fs_g.swing + e, 50, 75);
+                else { set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200); chg = 1; }
+                g_dirty = 1;
+                continue;
+            }
             if (page == PG_GLOBAL) {
                 if (k == 0u) set.root = (uint8_t)(((int32_t)set.root + e) % 12 + 12) % 12;
                 else if (k == 1u) set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200);
@@ -347,8 +500,18 @@ static void app_main(void)
 
         midi_poll(0);
 
-        for (k = 0; k < 27u; k++)                /* the keys held, lit */
-            fm1_led_key(KEY_LED(k), keys >> k & 1u);
+        for (k = 0; k < 27u; k++) {              /* the keys held, lit; GROOVE: the track's steps, the mutes */
+            uint32_t on = keys >> k & 1u;
+            if (page == PG_GROOVE) {
+                if (!black_key(k)) {
+                    on = fs_g.steps[g_track] >> WHITE_OF[k] & 1u;
+                    if ((int32_t)WHITE_OF[k] == fs_gstep) on ^= 1u;   /* the playhead, inverted */
+                } else on = BLACK_IDX[k] < (int8_t)G_NT && !(fs_g.mute >> BLACK_IDX[k] & 1u);
+            }
+            fm1_led_key(KEY_LED(k), on);
+        }
+        fm1_led_key(BTN_SEQ, page == PG_GROOVE);
+        fm1_led_key(BTN_REC, rec_arm);
         fm1_led_key(BTN_OCT_DOWN, set.oct < 3u);
         fm1_led_key(BTN_OCT_UP, set.oct > 3u);
         fm1_led_key(BTN_SEL, set.mode);
@@ -357,7 +520,7 @@ static void app_main(void)
         fm1_led_key(BTN_ENV, page == PG_ENV);
         fm1_led_key(BTN_FX, page == PG_TAPE);
         fm1_led_key(BTN_GLO, page == PG_GLOBAL);
-        fm1_led_key(BTN_PLAY, fs_beat_on && (fs_step & 3u) != 3u);
+        fm1_led_key(BTN_PLAY, fs_play && (fs_gstep & 3) != 3);
 
         idle_ok = 1;                             /* the drawing below may read MIDI meanwhile (LCD_IDLE) */
         if (set.preset != name_drawn) { name_drawn = set.preset; draw_name(); }
@@ -366,15 +529,26 @@ static void app_main(void)
         sig = page | (uint32_t)set.bpm << 4 | (uint32_t)set.ch << 12 | (uint32_t)set.root << 17;
         if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22;   /* (the CPU figure, as it moves) */
         for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
-        if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
-        if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_beat_on, fs_step); }   /* ~15 a second */
+        if (page == PG_GROOVE) {                 /* the grid (and the playhead), the track's four */
+            const uint8_t *gb = (const uint8_t *)&fs_g;
+            uint32_t gp = g_track | g_bank << 3 | (uint32_t)(g_held + 1) << 4, gg;
+            for (k = 0; k < sizeof fs_g; k++) gp = gp * 31u + gb[k];
+            gp = gp * 31u + set.bpm;
+            gg = gp * 31u + (uint32_t)(fs_gstep + 1);
+            if (page_drawn != PG_GROOVE || gp != gp_drawn) { gp_drawn = gp; draw_gparams(); }
+            if (page_drawn != PG_GROOVE || gg != page_sig) { page_sig = gg; draw_groove(fs_gstep); }
+            page_drawn = PG_GROOVE;
+        } else {
+            if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
+            if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, (uint32_t)fs_gstep); }   /* ~15 a second */
+        }
         idle_ok = 0;
+        if (g_dirty) { g_dirty = 0; gdirty = 1; t_change = fm1_ms; }
 
-        if (dirty && fs_quiet() && !fs_beat_on && fm1_ms - t_change > 2000u) {   /* silent and stopped (an erase
-                                                 * stalls the sound) */
-            set_check();
-            settings_save(&set, sizeof set);
-            dirty = 0;
+        if ((dirty || gdirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped (an
+                                                 * erase stalls the sound) */
+            if (dirty) { set_check(); settings_save(&set, sizeof set); dirty = 0; }
+            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); gdirty = 0; }
         }
     }
 }

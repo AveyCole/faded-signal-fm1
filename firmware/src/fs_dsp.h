@@ -4,7 +4,7 @@
  *   voices   2 detuned saw/pulse oscillators (polyBLEP, WAVE morphs saw -> pulse, slow PWM), a triangle sub an octave
  *            down, analog slop and drift, a resonant state-variable lowpass (key tracked, its own envelope), an
  *            attack / decay / sustain / release envelope; 8 of them (the 3DS has 16)
- *   beat     the lo-fi drums under PLAY: kick, snare, hats, humanised each bar, swung
+ *   groove   the 3DS app's groovebox under PLAY (fs_groove.h): 4 drum machines and 6 kits, HEX and CHORD on the voices
  *   master   Juno-ish chorus, ping-pong tape echo on the tempo, a small Freeverb, AGE (sample hold, crush, cassette
  *            rolloff, hiss, crackle), tape wow and flutter (WOBBLE), the soft clip
  *
@@ -23,9 +23,7 @@
 enum { P_WAVE, P_DETUNE, P_CUTOFF, P_RESO, P_ENVAMT, P_ATTACK, P_RELEASE, P_WOBBLE, P_AGE, P_SPACE,
        P_SUB, P_CHORUS, P_SUS, P_DECAY, P_NPARAM };
 static volatile uint8_t fs_p[P_NPARAM];
-static volatile uint32_t fs_bpm = 84;           /* the echo's and the beat's tempo */
-static volatile uint32_t fs_beat_on;            /* the drums run */
-static volatile uint32_t fs_step;               /* the beat's step now (the screen) */
+static volatile uint32_t fs_bpm = 88;           /* the echo's and the groove's tempo */
 static volatile int32_t fs_level;               /* the output's level, Q15 (the screen) */
 #define FS_SCOPE_N 256u
 static int16_t fs_scope[FS_SCOPE_N];            /* the last output, every 4th frame (the screen) */
@@ -89,6 +87,9 @@ typedef struct {
     int32_t ic1, ic2;                           /* the filter's state, Q16 */
     int32_t slop, drift, drift_t;               /* 1/4096 semitone */
     int32_t gl, gr;                             /* Q16 */
+    int32_t amp, bright;                        /* the groove's notes: level (Q16), cutoff offset (Q8 semitones) */
+    int32_t gate;                               /* samples to the release, -1 = held by a key */
+    uint32_t atk_mul, rel_mul;                  /* Q16: the attack's and the release's time x */
 } fs_voice_t;
 static fs_voice_t fs_v[FS_NV];
 static uint32_t fs_vcount;
@@ -98,7 +99,7 @@ static const uint32_t FS_INC_C9[12] = {         /* MIDI 120..131 (C9..B9) at 44.
     1153098554u, 1221665363u, 1294309365u, 1371273005u, 1452813141u, 1539201906u};
 static uint32_t fs_note_inc(uint32_t note) { return note > 131u ? FS_INC_C9[11] : FS_INC_C9[note % 12u] >> (10u - note / 12u); }
 
-static void fs_note_on(uint16_t id, uint8_t note)
+static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
 {
     uint32_t i, best = FS_NV, old = 0xFFFFFFFFu;
     int32_t lo = 0x7FFFFFFF;
@@ -122,7 +123,26 @@ static void fs_note_on(uint16_t id, uint8_t note)
         pan = (int32_t)((best & 1u) ? 19661 : -19661);   /* +-0.3, */
         pan = mul16(pan, 32768 + (int32_t)(fs_xr() >> 17));   /* x 0.5 .. 1 */
         v->gl = ONE - pan; v->gr = ONE + pan;
+        v->amp = ONE; v->bright = 0; v->gate = -1; v->atk_mul = v->rel_mul = ONE;
+        return v;
     }
+}
+/* a note from the groove (the ISR: engine.c's synth_seq_note): its level, length, pan, brightness and times */
+static void fs_seq_release(uint16_t id)
+{
+    uint32_t i;
+    for (i = 0; i < FS_NV; i++)
+        if (fs_v[i].active && fs_v[i].id == id) { fs_v[i].stage = 2; fs_v[i].id = 0xFFFFu; }
+}
+static void fs_seq_note(uint16_t id, uint8_t note, int32_t amp, int32_t gate, int32_t pan, int32_t bright,
+                        uint32_t atk_mul, uint32_t rel_mul)
+{
+    fs_voice_t *v;
+    fs_seq_release(id);
+    v = fs_note_on(id, note);
+    v->amp = amp; v->gate = gate; v->bright = bright; v->atk_mul = atk_mul; v->rel_mul = rel_mul;
+    pan = pan < -62259 ? -62259 : pan > 62259 ? 62259 : pan;   /* +-0.95 */
+    v->gl = ONE - pan; v->gr = ONE + pan;
 }
 static void fs_note_off(uint16_t id)
 {
@@ -140,33 +160,9 @@ static int fs_quiet(void)
 /* an envelope's rate: 2^30 / samples (~1 - exp(-1 / samples) for the times here) */
 static int32_t fs_rate(uint32_t samples) { return samples < 2u ? (1 << 29) : (int32_t)((1u << 30) / samples); }
 
-/* ---- the drums (Faded Signal's beat; its decays rescaled to 44.1 kHz) */
-static int32_t k_env, k_penv, s_env, s_tenv, h_env, h_dec = 16764730;   /* Q24 */
-static uint32_t k_ph, s_ph;
-static int32_t n_lp, sn_hp, h_lp, d_lp;
-static uint32_t d_step, d_prev_on;
-static int32_t d_left;                          /* samples to the next step, Q8 */
-static int32_t kick_extra, ghost15, ghost9, open_hat;
-static int32_t fs_rnd16(void) { return (int32_t)(fs_xr() >> 16); }   /* 0..65535 */
-static void fs_drum_step(uint32_t s)
-{
-    int32_t k = 0, sn = 0, h = 0;
-    if (s == 0u) {                              /* a new bar: some humanised variations */
-        kick_extra = fs_rnd16() < 19661 ? 10066330 : 0;    /* 30 %: 0.6 (Q24) */
-        ghost15 = fs_rnd16() < 22938 ? 4194304 : 0;        /* 35 %: 0.25 */
-        ghost9 = fs_rnd16() < 11796 ? 3355443 : 0;         /* 18 %: 0.2 */
-        open_hat = fs_rnd16() < 22938;
-    }
-    if (s == 0u) k = 16777216; else if (s == 7u) k = 11744051; else if (s == 10u) k = 14260634; else if (s == 14u) k = kick_extra;
-    if (k > 0) { k_env = k; k_penv = 16777216; k_ph = 0; }
-    if (s == 4u || s == 12u) sn = 15938355 + (fs_rnd16() * 13);   /* 0.95 + 0.05 rnd */
-    else if (s == 15u) sn = ghost15; else if (s == 9u) sn = ghost9;
-    if (sn > 0) { s_env = sn; s_tenv = sn; s_ph = 0; }
-    if ((s & 1u) == 0u) h = 7549747 + ((s & 3u) == 0u ? 2516582 : 0) + fs_rnd16() * 25;   /* 0.45 + 0.15 + 0.1 rnd */
-    else if (fs_rnd16() < 13107) h = 3019898;                                            /* 20 %: 0.18 */
-    if (h > 0) { h_env = h; h_dec = (s == 14u && open_hat) ? 16774660 : 16764546; }
-}
+/* ---- the groove (fs_groove.h): its drums and its notes */
 static int32_t dec24(int32_t e, int32_t m) { return (int32_t)(((int64_t)e * m) >> 24); }
+#include "fs_groove.h"
 
 /* ---- the master's buffers (in the pool: 336 KB there) */
 #define CH_N 1024u
@@ -231,7 +227,7 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 /* ---- the render: one ISR block (n frames), added into out (Q15 L R) */
 static void fs_audio(int32_t *out, uint32_t n)
 {
-    static int32_t syn_l[256], syn_r[256], drm[256];
+    static int32_t syn_l[256], syn_r[256], drm_l[256], drm_r[256];
     uint32_t i, vi, b;
     /* the events the main loop queued */
     while (fs_ev_r != fs_ev_w) {
@@ -242,7 +238,8 @@ static void fs_audio(int32_t *out, uint32_t n)
         else for (vi = 0; vi < FS_NV; vi++) if (fs_v[vi].active) { fs_v[vi].stage = 2; fs_v[vi].id = 0xFFFFu; }
     }
     if (n > 256u) n = 256u;
-    for (i = 0; i < n; i++) syn_l[i] = syn_r[i] = drm[i] = 0;
+    for (i = 0; i < n; i++) syn_l[i] = syn_r[i] = 0;
+    fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
 
     {   /* ---- the voices */
         const int32_t wave = fs_p[P_WAVE] * 516;                     /* Q16 */
@@ -250,8 +247,9 @@ static void fs_audio(int32_t *out, uint32_t n)
         const int32_t sus = (int32_t)fs_p[P_SUS] << 21;              /* Q28 */
         const int32_t att_p = fs_p[P_ATTACK], rel_p = fs_p[P_RELEASE];
         /* the 3DS app: attack 0.003 + p^2 x 4 s, release 0.03 + p^2 x 6 s, decay its own seconds (0.02 a step here) */
-        const int32_t a_c = fs_rate(132u + (uint32_t)(att_p * att_p) * 10937u / 1000u);
-        const int32_t r_c = fs_rate(1323u + (uint32_t)(rel_p * rel_p) * 16406u / 1000u);
+        const uint32_t att_s = 132u + (uint32_t)(att_p * att_p) * 10937u / 1000u;
+        const uint32_t rel_s = 1323u + (uint32_t)(rel_p * rel_p) * 16406u / 1000u;
+        const int32_t a_c = fs_rate(att_s), r_c = fs_rate(rel_s);
         const int32_t d_c = fs_rate(441u + (uint32_t)fs_p[P_DECAY] * 882u);
         const int32_t k_q16 = 131072 - fs_p[P_RESO] * 1001;          /* 2 - 1.94 reso */
         const int32_t cut0 = (27 << 8) + 128 + fs_p[P_CUTOFF] * 206; /* 40 Hz x 2^(8.5 cutoff), Q8 semitones */
@@ -264,8 +262,13 @@ static void fs_audio(int32_t *out, uint32_t n)
         for (vi = 0; vi < FS_NV; vi++) {
             fs_voice_t *v = &fs_v[vi];
             uint32_t base_inc;
+            int32_t a_cv, r_cv, gain;
             if (!v->active) continue;
             base_inc = fs_note_inc(v->note);
+            /* a groove note: its attack and release times x, its level */
+            a_cv = v->atk_mul == ONE ? a_c : fs_rate((uint32_t)(((uint64_t)att_s * v->atk_mul) >> 16));
+            r_cv = v->rel_mul == ONE ? r_c : fs_rate((uint32_t)(((uint64_t)rel_s * v->rel_mul) >> 16));
+            gain = mul16(13107, v->amp);                                 /* x 0.2 x the level */
             for (b = 0; b < n; b += FS_CTL) {
                 uint32_t inc1, inc2, inc3, m = n - b < FS_CTL ? n - b : FS_CTL, j;
                 int32_t cut, g, a1, a2, a3, f, env = v->env, ic1 = v->ic1, ic2 = v->ic2, dt1, dt2;
@@ -278,7 +281,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                 inc3 = inc1 >> 1;
                 dt1 = (int32_t)(inc1 >> 16); dt2 = (int32_t)(inc2 >> 16);
                 /* the cutoff: base, the envelope, key tracking (sqrt(f / 261.6): half a semitone a semitone) */
-                cut = cut0 + (int32_t)(((int64_t)env_amt * (env >> 12)) >> 16) + ((int32_t)v->note - 60) * 128;
+                cut = cut0 + (int32_t)(((int64_t)env_amt * (env >> 12)) >> 16) + ((int32_t)v->note - 60) * 128 + v->bright;
                 if (cut < (15 << 8) + 128) cut = (15 << 8) + 128;
                 if (cut > (139 << 8)) cut = 139 << 8;
                 f = cut & 255;
@@ -288,9 +291,9 @@ static void fs_audio(int32_t *out, uint32_t n)
                 a3 = mul16(g, a2);
                 for (j = 0; j < m; j++) {
                     int32_t t1, t2, s1, s2, u1, u2, q, o, tri, x, v1, v2, v3, y, e15;
-                    if (st == 0u) { env += (int32_t)(((int64_t)(335544320 - env) * a_c) >> 30); if (env >= (1 << 28)) { env = 1 << 28; st = 1; } }
+                    if (st == 0u) { env += (int32_t)(((int64_t)(335544320 - env) * a_cv) >> 30); if (env >= (1 << 28)) { env = 1 << 28; st = 1; } }
                     else if (st == 1u) env += (int32_t)(((int64_t)(sus - env) * d_c) >> 30);
-                    else env -= (int32_t)(((int64_t)env * r_c) >> 30);
+                    else env -= (int32_t)(((int64_t)env * r_cv) >> 30);
                     t1 = (int32_t)(p1 >> 16); t2 = (int32_t)(p2 >> 16);
                     s1 = t1 + t1 - ONE - fs_blep(t1, dt1);
                     q = (t1 + pw) & 0xFFFF; u1 = s1 - (q + q - ONE - fs_blep(q, dt1));
@@ -306,7 +309,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                     ic2 = v2 + v2 - ic2;
                     e15 = env >> 13;                        /* Q15 */
                     y = (int32_t)(((int64_t)v2 * e15) >> 15);
-                    y = mul16(y, 13107);                    /* x 0.2 */
+                    y = mul16(y, gain);                     /* x 0.2 (x a groove note's level) */
                     syn_l[b + j] += mul16(y, v->gl);
                     syn_r[b + j] += mul16(y, v->gr);
                     p1 += inc1; p2 += inc2; p3 += inc3;
@@ -314,48 +317,11 @@ static void fs_audio(int32_t *out, uint32_t n)
                 v->env = env; v->ic1 = ic1; v->ic2 = ic2; v->ph1 = p1; v->ph2 = p2; v->ph3 = p3;
                 v->stage = st;                          /* (a release arrives between blocks: the events above) */
             }
+            if (v->gate > 0) {                          /* a groove note's length: then its release */
+                v->gate -= (int32_t)n;
+                if (v->gate <= 0 && v->stage != 2u) { v->stage = 2; v->id = 0xFFFFu; }
+            }
             if (v->stage == 2u && v->env < 80000) { v->active = 0; v->id = 0xFFFFu; }   /* (~0.0003) */
-        }
-    }
-
-    {   /* ---- the beat */
-        uint32_t on = fs_beat_on, bpm = fs_bpm < 60u ? 60u : fs_bpm;
-        int32_t sps8 = (int32_t)((44100u * 60u * 256u / 4u) / bpm);   /* a 16th, Q8 samples */
-        if (on && !d_prev_on) { d_step = 0; d_left = 0; }
-        d_prev_on = on;
-        for (i = 0; i < n; i++) {
-            int32_t d = 0, nz;
-            if (on) {
-                d_left -= 256;
-                if (d_left <= 0) {
-                    fs_drum_step(d_step);
-                    fs_step = d_step;
-                    d_left += (d_step & 1u) ? mul16(sps8, 55050) : mul16(sps8, 76022);   /* swing 0.16 */
-                    d_step = (d_step + 1u) & 15u;
-                }
-            }
-            if (k_env > 8389) {                     /* (0.0005, Q24) */
-                d += (int32_t)(((int64_t)fs_sin(k_ph) * (k_env >> 8)) >> 15) * 95 / 100;
-                k_ph += 4479926u + (uint32_t)(((int64_t)12660966 * (k_penv >> 8)) >> 16);   /* 46 + 130 penv Hz */
-                k_env = dec24(k_env, 16773330); k_penv = dec24(k_penv, 16758954);
-            }
-            nz = fs_noise();
-            if (s_env > 8389) {
-                int32_t bp;
-                n_lp += mul16(nz - n_lp, 17564);
-                bp = n_lp - sn_hp; sn_hp += mul16(n_lp - sn_hp, 2877);
-                d += mul16(mul16(bp, s_env >> 8), 45875) + mul16((fs_sin(s_ph) << 1), mul16(s_tenv >> 8, 29491));
-                s_ph += 18017524u;                  /* 185 Hz */
-                s_env = dec24(s_env, 16774046); s_tenv = dec24(s_tenv, 16769667);
-            }
-            if (h_env > 8389) {
-                int32_t hp = nz - h_lp;
-                h_lp += mul16(nz - h_lp, 25887);
-                d += mul16(mul16(hp, h_env >> 8), 18350);
-                h_env = dec24(h_env, h_dec);
-            }
-            d_lp += mul16(d - d_lp, 21365);         /* the dusty rolloff */
-            drm[i] = mul16(d_lp, 52429);            /* x 0.8 */
         }
     }
 
@@ -403,7 +369,7 @@ static void fs_audio(int32_t *out, uint32_t n)
             dly_r[d_w] = sat16(mul16(dlp_r, 40632) >> 2);
             d_w = (d_w + 1u) & (DLY_N - 1u);
             /* the reverb */
-            rin = mul16(mul16((sl + sr) >> 1, space) + mul16(drm[i], 3932) + mul16(rd_l + rd_r, 9830), 1966) >> 2;
+            rin = mul16(mul16((sl + sr) >> 1, space) + mul16(drm_l[i] + drm_r[i], 3932) + mul16(rd_l + rd_r, 9830), 1966) >> 2;
             for (c = 0; c < 4; c++) {
                 rl += comb(rin, comb_l[c], &comb_il[c], COMB_LEN[c], &comb_sl[c]);
                 rr += comb(rin, comb_r[c], &comb_ir[c], COMB_LEN[c] + SPREAD, &comb_sr[c]);
@@ -413,8 +379,8 @@ static void fs_audio(int32_t *out, uint32_t n)
                 rr = allpass(rr, ap_r[c], &ap_ir[c], AP_LEN[c] + SPREAD);
             }
             rl <<= 2; rr <<= 2;
-            L = sl + drm[i] + mul16(mul16(rd_l, space), 39322) + mul16(mul16(rl, space), 58982);
-            R = sr + drm[i] + mul16(mul16(rd_r, space), 39322) + mul16(mul16(rr, space), 58982);
+            L = sl + drm_l[i] + mul16(mul16(rd_l, space), 39322) + mul16(mul16(rl, space), 58982);
+            R = sr + drm_r[i] + mul16(mul16(rd_r, space), 39322) + mul16(mul16(rr, space), 58982);
             /* AGE: the sampler's hold and crush, the cassette's rolloff, hiss, crackle */
             if (hold_cnt++ >= hold_n) { hold_cnt = 0; hold_l = L; hold_r = R; }
             L = hold_l; R = hold_r;

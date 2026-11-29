@@ -1,0 +1,14 @@
+# Faded Signal for FM-1: PLAY runs the groove, SEQ shows it, REC + a black-key chord records onto CHORD
+1000 shot
+1500 btn 12
+4000 shot
+4500 btn 11
+5000 shot
+6000 btn 11
+6200 btn 13
+6600 keys 0x2
+7600 keys 0x0
+8000 btn 11
+8600 shot
+9500 btn 12
+10500 end

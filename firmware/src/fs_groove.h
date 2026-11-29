@@ -1,0 +1,342 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Faded Signal for FM-1: the groove. The 3DS app's engine.c (from Groovebox 3DS) in integers:
+ *
+ *   tracks   KICK SNARE METAL PERC (synthesised here), HEX (a note) and CHORD (a chord) on Faded Signal's synth
+ *   steps    16, swung (50..75 %), the tempo the echo's (fs_bpm); HEX / CHORD steps: their own note and length,
+ *            CHORD steps: a played chord's voicing (SEQ REC) or the SHAPE's chord (the last: IN KEY, the scale's)
+ *   kits     six: the drums' sounds and the drum bus's character (saturation, the sampler's crush, the lowpass)
+ *
+ * Runs in the audio ISR (fs_audio, before the voices: its notes start voices for the block). The main loop edits
+ * fs_g (bytes: no tearing that matters) and sets fs_play; the ISR reports fs_gstep / fs_gfrac. */
+#pragma once
+
+#define G_NT 6u                                 /* tracks */
+#define G_NS 16u                                /* steps */
+#define G_CHORD_MAX 5u                          /* a played chord's notes (the FM-1 has 8 voices) */
+#define G_NKIT 6u
+#define G_VER 1u
+enum { G_PITCH, G_DECAY, G_COLOR, G_SHAPE, G_VOL, G_PAN, G_NPARAM };
+enum { M_KICK, M_SNARE, M_METAL, M_PERC, M_HEX, M_CHORD };
+
+typedef struct {
+    uint8_t ver, kit, swing, mute;              /* mute: bit t */
+    uint16_t steps[G_NT];                       /* bit s: step s plays */
+    uint8_t prm[G_NT][G_NPARAM];                /* PITCH DECAY COLOR SHAPE VOL PAN, 0..127 */
+    uint8_t note[2][G_NS];                      /* HEX, CHORD: the step's note (0 = the track's PITCH) */
+    uint8_t len[2][G_NS];                       /* HEX, CHORD: the step's length in steps (0 = deflen) */
+    uint8_t deflen[2];
+    uint8_t nv[G_NS];                           /* CHORD: a played chord's notes (0 = the SHAPE's chord) */
+    int8_t iv[G_NS][G_CHORD_MAX];               /* ... above the step's note */
+    uint8_t pad[2];
+} fs_groove_t;
+static fs_groove_t fs_g;
+static volatile uint32_t fs_play;               /* the main loop: the groove runs */
+static volatile int32_t fs_gstep = -1;          /* the ISR: the step now (-1 = stopped) */
+static volatile uint32_t fs_gfrac;              /* ... and how far into it, 0..1023 */
+static volatile int8_t fs_skip[G_NT] = {-1, -1, -1, -1, -1, -1};   /* a step not to play once (just played live) */
+static volatile uint8_t fs_dia_root = 2, fs_dia_n = 7;   /* IN KEY's scale (the main loop's key and scale) */
+static volatile uint8_t fs_dia_iv[7] = {0, 2, 3, 5, 7, 9, 10};
+
+/* ---- the kits (engine.c's KITS) */
+typedef struct {
+    const char *name;
+    uint8_t p[4][G_NPARAM];                     /* KICK SNARE METAL PERC */
+    int32_t drive, back;                        /* Q16: the saturation, and 1.3 / drive after it */
+    uint8_t bits, hold;                         /* the sampler's bits, its sample hold */
+    uint16_t det;                               /* Q16: random pitch a hit */
+} fs_kit_t;
+static const fs_kit_t FS_KIT[G_NKIT] = {
+    {"DUSTY MPC", {{28, 75, 45, 45, 115, 64}, {40, 48, 72, 35, 95, 62}, {60, 18, 40, 35, 55, 80}, {45, 40, 55, 40, 70, 44}},
+     104858, 53248, 12, 0, 393},
+    {"TAPE 808", {{18, 105, 25, 15, 120, 64}, {55, 45, 90, 55, 85, 64}, {70, 14, 55, 20, 50, 84}, {70, 35, 20, 20, 70, 40}},
+     78643, 70997, 16, 0, 786},
+    {"LO-FI RIM", {{35, 55, 50, 60, 110, 64}, {95, 18, 15, 80, 85, 58}, {50, 22, 30, 70, 55, 76}, {85, 25, 60, 10, 65, 46}},
+     117965, 47332, 9, 1, 524},
+    {"MUFFLED", {{30, 80, 55, 70, 120, 64}, {45, 60, 80, 90, 100, 64}, {64, 30, 70, 45, 60, 80}, {40, 50, 45, 50, 75, 44}},
+     157286, 35499, 11, 0, 262},
+    {"FIELD REC", {{25, 60, 20, 10, 100, 64}, {50, 80, 95, 25, 70, 60}, {40, 40, 20, 90, 45, 82}, {60, 30, 30, 30, 70, 40}},
+     65536, 65536, 14, 0, 983},
+    {"CLEAN", {{30, 70, 60, 30, 110, 64}, {50, 55, 75, 70, 95, 64}, {64, 25, 80, 20, 70, 76}, {50, 50, 50, 40, 85, 48}},
+     65536, 65536, 16, 0, 0},
+};
+static void fs_groove_kit(uint32_t k)            /* the kit's drum sounds */
+{
+    uint32_t t, j;
+    fs_g.kit = (uint8_t)(k % G_NKIT);
+    for (t = 0; t < 4u; t++) for (j = 0; j < G_NPARAM; j++) fs_g.prm[t][j] = FS_KIT[fs_g.kit].p[t][j];
+}
+
+/* the 3DS app's default pattern: a hazy little line in D dorian */
+static void fs_groove_default(void)
+{
+    static const uint8_t DEF[G_NT][G_NPARAM] = {
+        {30, 70, 40, 40, 110, 64}, {45, 50, 70, 40, 90, 64}, {64, 20, 50, 30, 55, 80},
+        {50, 45, 50, 40, 70, 44}, {62, 45, 64, 64, 90, 64}, {50, 100, 64, 127, 80, 64}};
+    static const char *const GRID[G_NT] = {
+        "x......x..x.....", "....x.......x...", "x.x.x.x.x.x.x.x.",
+        ".......x.....x..", "x...x..x..x...x.", "x.......x......."};
+    uint8_t *b = (uint8_t *)&fs_g;
+    uint32_t i, t, s;
+    for (i = 0; i < sizeof fs_g; i++) b[i] = 0;
+    fs_g.ver = G_VER; fs_g.swing = 60;
+    for (t = 0; t < G_NT; t++) {
+        for (i = 0; i < G_NPARAM; i++) fs_g.prm[t][i] = DEF[t][i];
+        for (s = 0; s < G_NS; s++) if (GRID[t][s] == 'x') fs_g.steps[t] |= (uint16_t)(1u << s);
+    }
+    fs_g.note[0][4] = 65; fs_g.note[0][7] = 69; fs_g.note[0][10] = 67; fs_g.note[0][14] = 64;
+    fs_g.note[1][8] = 48;                       /* C maj7 in D dorian */
+    fs_g.deflen[0] = 2; fs_g.deflen[1] = 8;
+    fs_g.len[0][0] = 3; fs_g.len[0][4] = 2; fs_g.len[0][7] = 3; fs_g.len[0][10] = 4; fs_g.len[0][14] = 2;
+    fs_g.len[1][0] = 8; fs_g.len[1][8] = 8;
+    fs_groove_kit(0);
+}
+static void fs_groove_check(void)                /* (a loaded pattern: in range) */
+{
+    uint32_t t, s, k;
+    if (fs_g.kit >= G_NKIT) fs_g.kit = 0;
+    if (fs_g.swing < 50u || fs_g.swing > 75u) fs_g.swing = 60;
+    fs_g.mute &= 0x3Fu;
+    for (t = 0; t < G_NT; t++) for (k = 0; k < G_NPARAM; k++) if (fs_g.prm[t][k] > 127u) fs_g.prm[t][k] = 64;
+    for (t = 0; t < 2u; t++) {
+        if (fs_g.deflen[t] < 1u || fs_g.deflen[t] > G_NS) fs_g.deflen[t] = t ? 8 : 2;
+        for (s = 0; s < G_NS; s++) {
+            if (fs_g.note[t][s] > 120u) fs_g.note[t][s] = 0;
+            if (fs_g.len[t][s] > G_NS) fs_g.len[t][s] = 0;
+        }
+    }
+    for (s = 0; s < G_NS; s++) {
+        if (fs_g.nv[s] > G_CHORD_MAX) fs_g.nv[s] = 0;
+        for (k = 0; k < G_CHORD_MAX; k++) if (fs_g.iv[s][k] < 0 || fs_g.iv[s][k] > 48) fs_g.iv[s][k] = 0;
+    }
+}
+
+/* ---- HEX / CHORD -> the synth (engine.c's trigger_synth) */
+static int32_t g_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int32_t fs_step_note(uint32_t t, uint32_t s)   /* t: M_HEX or M_CHORD */
+{
+    uint32_t n = fs_g.note[t - M_HEX][s];
+    return n ? (int32_t)n : (int32_t)fs_g.prm[t][G_PITCH];
+}
+static uint32_t fs_step_len(uint32_t t, uint32_t s)
+{
+    uint32_t l = fs_g.len[t - M_HEX][s];
+    if (!l) l = fs_g.deflen[t - M_HEX];
+    return l < 1u ? 1u : l > G_NS ? G_NS : l;
+}
+static const int8_t FS_CHORDS[8][4] = {
+    {0, 4, 7, 12}, {0, 3, 7, 12}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 4, 7, 10}, {0, 2, 7, 12}, {0, 5, 7, 12}, {0, 3, 10, 14}};
+static const char *const FS_CHORD_NAME[9] = {"MAJ", "MIN", "MAJ7", "MIN7", "DOM7", "SUS2", "SUS4", "MIN9", "IN KEY"};
+static uint32_t fs_chord(int32_t root, uint32_t shape, int32_t *out)   /* the SHAPE's chord: 4 or 5 notes */
+{
+    uint32_t type = shape * 9u / 128u, k, n = fs_dia_n ? fs_dia_n : 7u, r = 0, i;
+    int32_t pc, tonic;
+    if (type < 8u) { for (k = 0; k < 4u; k++) out[k] = root + FS_CHORDS[type][k]; return 4; }
+    pc = (root - (int32_t)fs_dia_root + 120) % 12;   /* IN KEY: the root snapped to the scale, 1-3-5-7 + a low root */
+    for (i = 0; i < n; i++) if ((int32_t)fs_dia_iv[i] <= pc) r = i;
+    tonic = root - pc;
+    for (k = 0; k < 4u; k++) { uint32_t d = r + k * 2u; out[k] = tonic + fs_dia_iv[d % n] + 12 * (int32_t)(d / n); }
+    out[4] = tonic + fs_dia_iv[r] - 12;
+    return 5;
+}
+static uint32_t fs_step_samples(void) { return 661500u / (fs_bpm < 40u ? 40u : fs_bpm); }   /* a 16th */
+static uint32_t g_hex_slot, g_chord_slot;
+#define G_HEX_ID 0x100u                         /* 32 ids: long notes overlap */
+#define G_CHORD_ID 0x200u                       /* 8 chords x 8 */
+static void g_trigger_synth(uint32_t t, uint32_t s)
+{
+    const uint8_t *p = fs_g.prm[t];
+    int32_t vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;               /* (vol / 127)^2, Q16 */
+    int32_t amp = mul16(vol, 65011);                                 /* x 1.6 x the 3DS app's master (100 / 127)^2 */
+    int32_t pan = ((int32_t)p[G_PAN] * 2 - 127) * 413;               /* +-0.8 */
+    int32_t bright = ((int32_t)p[G_COLOR] - 64) * 96;                /* +-2 octaves, Q8 semitones */
+    uint32_t rel = pitch_q16(((int32_t)p[G_DECAY] - 64) * 1536);     /* 4^((decay - 64) / 64) */
+    int32_t gate = (int32_t)(fs_step_len(t, s) * fs_step_samples()) - 176, note = fs_step_note(t, s);
+    if (gate < 441) gate = 441;
+    if (t == M_HEX) {
+        uint32_t atk = pitch_q16(((int32_t)p[G_SHAPE] - 64) * 1536);
+        fs_seq_note((uint16_t)(G_HEX_ID + g_hex_slot), (uint8_t)g_clamp(note, 12, 120), amp, gate, pan, bright, atk, rel);
+        g_hex_slot = (g_hex_slot + 1u) & 31u;
+    } else {
+        int32_t nn[G_CHORD_MAX];
+        uint32_t n, k;
+        if (fs_g.nv[s]) {                       /* a played chord: the notes as played */
+            n = fs_g.nv[s] > G_CHORD_MAX ? G_CHORD_MAX : fs_g.nv[s];
+            for (k = 0; k < n; k++) nn[k] = note + fs_g.iv[s][k];
+        } else
+            n = fs_chord(g_clamp(note, 24, 100), p[G_SHAPE], nn);
+        amp = mul16(amp, 36045);                /* x 0.55 a note */
+        for (k = 0; k < n; k++)
+            fs_seq_note((uint16_t)(G_CHORD_ID + g_chord_slot * 8u + k), (uint8_t)g_clamp(nn[k], 12, 120), amp, gate,
+                        pan + ((int32_t)(2u * k) - (int32_t)(n - 1u)) * 3932, bright, ONE, rel);
+        g_chord_slot = (g_chord_slot + 1u) & 7u;
+    }
+}
+
+/* ---- the drums (engine.c's voices) */
+typedef struct {
+    uint8_t on, type;
+    uint16_t age;
+    int32_t env, emul, env2, emul2, penv, pmul; /* Q24 */
+    uint32_t ph[6], inc[6], ratio;
+    int32_t sweep, drive, mix, idx, a1, z1, z2, gl, gr;   /* Q16 */
+} fs_dv_t;
+static fs_dv_t g_dv[4];
+/* exp(-6.9 / samples), Q24 (1 - 6.9 / samples: within 0.6 % for the times here) */
+static int32_t fs_ecoef(uint32_t samples) { if (samples < 64u) samples = 64u; return 16777216 - (int32_t)(115762790u / samples); }
+static uint32_t fs_hz_inc(uint32_t hz_q8) { return (uint32_t)(((uint64_t)hz_q8 * 24348u) >> 6); }   /* Hz (Q8) -> a phase step */
+static uint32_t g_scale(uint32_t inc, int32_t m) { return (uint32_t)(((uint64_t)inc * (uint32_t)m) >> 16); }
+static const uint32_t PERC_RATIO[8] = {32768, 65536, 92406, 131072, 180879, 229376, 275251, 353894};
+static const uint32_t METAL_RATIO[6] = {65536, 97172, 117992, 166882, 172374, 255398};
+static int32_t fs_softclip(int32_t x)            /* engine.c's x (27 + x^2) / (27 + 9 x^2), Q16 */
+{
+    int32_t x12, x2;
+    if (x > 3 * ONE) x = 3 * ONE; else if (x < -3 * ONE) x = -3 * ONE;
+    x12 = x >> 4; x2 = (x12 * x12) >> 12;
+    return ((x12 * ((110592 + x2) >> 4)) / ((110592 + 9 * x2) >> 4)) << 4;
+}
+static void g_trigger_drum(uint32_t t)
+{
+    const uint8_t *p = fs_g.prm[t];
+    const fs_kit_t *kit = &FS_KIT[fs_g.kit % G_NKIT];
+    fs_dv_t *v = &g_dv[t];
+    int32_t drift = ONE + mul16(fs_noise(), kit->det), vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;
+    int32_t c = p[G_COLOR] * 516, s = p[G_SHAPE] * 516;               /* 0..1, Q16 */
+    uint32_t dec = FS_DECAY_SAMP[p[G_DECAY]], i;
+    v->on = 0;                                  /* (the ISR is the only reader: no race, but be tidy) */
+    v->type = (uint8_t)t; v->age = 0;
+    v->env = v->env2 = v->penv = 1 << 24;
+    v->emul = fs_ecoef(dec);
+    v->gl = mul16(vol, FS_PAN[p[G_PAN]]); v->gr = mul16(vol, FS_PAN[127u - p[G_PAN]]);
+    for (i = 0; i < 6u; i++) v->ph[i] = 0;
+    v->z1 = v->z2 = 0;
+    switch (t) {
+    case M_KICK:
+        v->inc[0] = g_scale(fs_hz_inc(7680u + p[G_PITCH] * 179u), drift);   /* 30 + 0.7 pitch Hz */
+        v->sweep = c * 8; v->pmul = fs_ecoef(3969);                          /* the pitch's fall: 0.09 s */
+        v->drive = ONE + s * 5;
+        break;
+    case M_SNARE:
+        v->inc[0] = g_scale(fs_hz_inc(25600u + p[G_PITCH] * 640u), drift);  /* 100 + 2.5 pitch Hz */
+        v->inc[1] = g_scale(v->inc[0], 96338);                               /* x 1.47 */
+        v->sweep = 32768; v->pmul = fs_ecoef(2205);
+        v->emul2 = fs_ecoef(dec * 2u / 5u + 441u);
+        v->mix = c; v->a1 = FS_SNARE_HP[p[G_SHAPE]];
+        break;
+    case M_METAL: {
+        uint32_t k = g_scale(FS_METAL_INC[p[G_PITCH]], drift);
+        for (i = 0; i < 6u; i++) v->inc[i] = g_scale(k, (int32_t)METAL_RATIO[i]);
+        v->a1 = FS_METAL_HP[p[G_COLOR]]; v->mix = s;
+        break; }
+    default:                                    /* M_PERC: 2-op FM */
+        v->inc[0] = g_scale(FS_PERC_INC[p[G_PITCH]], drift);
+        v->ratio = PERC_RATIO[p[G_SHAPE] * 8u / 128u];
+        v->idx = p[G_COLOR] * 493;              /* 6 radians at full, in cycles */
+        v->emul2 = fs_ecoef(dec * 3u / 10u + 441u);
+        v->sweep = 39322; v->pmul = fs_ecoef(2646);
+        break;
+    }
+    v->on = 1;
+}
+static int32_t g_tick(fs_dv_t *v)
+{
+    int32_t out, e8 = v->env >> 8;              /* Q16 */
+    if (v->type == M_KICK) {
+        uint32_t inc = v->inc[0] + g_scale(v->inc[0], mul16(v->sweep, v->penv >> 8));
+        v->penv = dec24(v->penv, v->pmul);
+        v->ph[0] += inc;
+        out = mul16(fs_softclip(mul16(mul16(fs_sin(v->ph[0]) << 1, e8), v->drive)), 62259);   /* x 0.95 */
+    } else if (v->type == M_SNARE) {
+        int32_t m = mul16(v->sweep, v->penv >> 8), tone, n, hp;
+        v->penv = dec24(v->penv, v->pmul);
+        v->ph[0] += v->inc[0] + g_scale(v->inc[0], m);
+        v->ph[1] += v->inc[1] + g_scale(v->inc[1], m);
+        tone = mul16(mul16((fs_sin(v->ph[0]) << 1) + fs_sin(v->ph[1]), 43909), v->env2 >> 8);   /* (a + b / 2) x 0.67 */
+        v->env2 = dec24(v->env2, v->emul2);
+        n = fs_noise();
+        v->z1 += mul16(v->a1, n - v->z1); hp = n - v->z1;
+        out = mul16(tone, ONE - v->mix) + mul16(mul16(hp, v->mix), mul16(e8, 85197));          /* x 1.3 */
+    } else if (v->type == M_METAL) {
+        int32_t sum = 0, x, h1, h2;
+        uint32_t i;
+        for (i = 0; i < 6u; i++) { v->ph[i] += v->inc[i]; sum += (v->ph[i] & 0x80000000u) ? -1 : 1; }
+        x = mul16(sum * 10923, ONE - v->mix) + mul16(fs_noise(), v->mix);
+        v->z1 += mul16(v->a1, x - v->z1); h1 = x - v->z1;
+        v->z2 += mul16(v->a1, h1 - v->z2); h2 = h1 - v->z2;
+        out = mul16(mul16(h2, e8), 104858);     /* x 1.6 */
+    } else {
+        int32_t m = mul16(v->sweep, v->penv >> 8), mod;
+        uint32_t inc = v->inc[0] + g_scale(v->inc[0], m);
+        v->penv = dec24(v->penv, v->pmul);
+        v->ph[0] += inc;
+        v->ph[1] += g_scale(inc, (int32_t)v->ratio);
+        mod = mul16(mul16(v->idx, v->env2 >> 8), fs_sin(v->ph[1]) << 1);   /* cycles, Q16 */
+        v->env2 = dec24(v->env2, v->emul2);
+        out = mul16(fs_sin(v->ph[0] + ((uint32_t)mod << 16)) << 1, e8);
+    }
+    if (v->age < 11u) { out = out * (int32_t)v->age / 11; v->age++; }   /* a 0.25 ms attack */
+    v->env = dec24(v->env, v->emul);
+    if (v->env < 5033 && v->age >= 11u) v->on = 0;   /* (0.0003) */
+    return out;
+}
+
+/* ---- the sequencer and the drum bus: one ISR block into dl / dr (Q16) */
+static int32_t g_left;                          /* Q8 samples to the next step */
+static uint32_t g_prev_play, g_hold_n;
+static int32_t g_l1, g_l2, g_r1, g_r2, g_hl, g_hr;
+static int32_t g_steplen8(uint32_t s)            /* swung: the even steps long, the odd short */
+{
+    int32_t sps2 = (int32_t)(169344000u / (fs_bpm < 40u ? 40u : fs_bpm)) * 2 / 100;   /* 2 x a 16th / 100, Q8 */
+    return sps2 * (int32_t)((s & 1u) ? 100u - fs_g.swing : fs_g.swing);
+}
+static void g_release_all(void)
+{
+    uint32_t k;
+    for (k = 0; k < 32u; k++) fs_seq_release((uint16_t)(G_HEX_ID + k));
+    for (k = 0; k < 64u; k++) fs_seq_release((uint16_t)(G_CHORD_ID + k));
+}
+static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
+{
+    const uint32_t kn = fs_g.kit % G_NKIT;
+    const fs_kit_t *kit = &FS_KIT[kn];
+    const int32_t lp = FS_KIT_LP[kn];
+    const uint32_t sh = kit->bits < 16u ? 17u - kit->bits : 0u;   /* the crush: bits off a Q16 sample */
+    uint32_t play = fs_play, i, t;
+    if (play && !g_prev_play) { fs_gstep = -1; g_left = 0; for (t = 0; t < G_NT; t++) fs_skip[t] = -1; }
+    if (!play && g_prev_play) { g_release_all(); fs_gstep = -1; }
+    g_prev_play = play;
+    for (i = 0; i < n; i++) {
+        int32_t l = 0, r = 0;
+        if (play) {
+            g_left -= 256;
+            if (g_left <= 0) {
+                uint32_t st = (uint32_t)(fs_gstep + 1) & (G_NS - 1u);
+                for (t = 0; t < G_NT; t++) {
+                    if (fs_skip[t] == (int8_t)st) { fs_skip[t] = -1; continue; }
+                    if ((fs_g.steps[t] >> st & 1u) && !(fs_g.mute >> t & 1u)) {
+                        if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t);
+                    }
+                }
+                g_left += g_steplen8(st);
+                fs_gstep = (int32_t)st;
+            }
+        }
+        for (t = 0; t < 4u; t++)
+            if (g_dv[t].on) { int32_t s = g_tick(&g_dv[t]); l += mul16(s, g_dv[t].gl); r += mul16(s, g_dv[t].gr); }
+        if (kit->drive > ONE) {                 /* the kit: saturation -> the sampler's crush -> the lowpass */
+            l = mul16(fs_softclip(mul16(l, kit->drive)), kit->back);
+            r = mul16(fs_softclip(mul16(r, kit->drive)), kit->back);
+        }
+        if (g_hold_n++ >= kit->hold) {
+            g_hold_n = 0; g_hl = l; g_hr = r;
+            if (sh) { int32_t h = 1 << (sh - 1u), m = ~((1 << sh) - 1); g_hl = (g_hl + h) & m; g_hr = (g_hr + h) & m; }
+        }
+        g_l1 += mul16(lp, g_hl - g_l1); g_l2 += mul16(lp, g_l1 - g_l2);
+        g_r1 += mul16(lp, g_hr - g_r1); g_r2 += mul16(lp, g_r1 - g_r2);
+        dl[i] = mul16(g_l2, 30474);             /* x 0.75 x the 3DS app's master (100 / 127)^2 */
+        dr[i] = mul16(g_r2, 30474);
+    }
+    if (play && fs_gstep >= 0) {
+        int32_t len = g_steplen8((uint32_t)fs_gstep) >> 8, f = 1024 - (g_left >> 8) * 1024 / (len + 1);
+        fs_gfrac = (uint32_t)(f < 0 ? 0 : f > 1023 ? 1023 : f);
+    }
+}

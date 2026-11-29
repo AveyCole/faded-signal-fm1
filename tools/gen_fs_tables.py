@@ -48,5 +48,26 @@ for i in range(0, len(a), 16):
     out.append("    " + ", ".join(str(v) for v in a[i:i + 16]) + ",")
 out.append("};")
 
+def table(name, ctype, vals, per=12):
+    out.append(f"static const {ctype} {name}[{len(vals)}] = {{")
+    for i in range(0, len(vals), per):
+        out.append("    " + ", ".join(str(v) for v in vals[i:i + per]) + ",")
+    out.append("};")
+
+
+def onepole(hz):                                 # the groove's one-pole coefficient, Q16 (capped at 0.99, as engine.c)
+    return round(min(1.0 - math.exp(-2.0 * math.pi * hz / FS), 0.99) * 65536.0)
+
+
+INC = 2.0 ** 32 / FS                             # a phase step per Hz
+# the groove (the 3DS app's engine.c): its drums' curves per 0..127 parameter
+table("FS_DECAY_SAMP", "uint32_t", [round(0.02 * 100.0 ** (d / 127.0) * FS) for d in range(128)], 10)   # 0.02 .. 2 s
+table("FS_SNARE_HP", "uint16_t", [onepole(500.0 * 16.0 ** (s / 127.0)) for s in range(128)], 16)       # 500 Hz x 16^shape
+table("FS_METAL_HP", "uint16_t", [onepole(2000.0 * 6.0 ** (c / 127.0)) for c in range(128)], 16)       # 2 kHz x 6^color
+table("FS_METAL_INC", "uint32_t", [round(205.3 * 2.0 ** ((p - 64) / 32.0) * INC) for p in range(128)], 8)
+table("FS_PERC_INC", "uint32_t", [round(50.0 * 16.0 ** (p / 127.0) * INC) for p in range(128)], 8)
+table("FS_PAN", "uint16_t", [round(min(math.sqrt(2.0 * (1.0 - p / 127.0)), 1.0) * 65535.0) for p in range(128)], 16)   # equal-power, capped
+table("FS_KIT_LP", "uint16_t", [onepole(hz) for hz in (5500, 8000, 3800, 2400, 4500, 16000)], 6)
+
 open(sys.argv[1], "w", newline="\n").write("\n".join(out) + "\n")
 print("fs_tables:", len(g), "filter coefficients,", len(c), "clip points ->", sys.argv[1])
