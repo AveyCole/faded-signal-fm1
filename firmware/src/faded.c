@@ -70,6 +70,17 @@ static const preset_t PRESET[] = {
     {"SUNDAY ORGAN",  {108, 13, 70, 6, 13, 4, 25, 64, 64, 51, 64, 83, 127, 50}, 86},
     {"BROKEN VHS",    {38, 89, 44, 57, 76, 25, 64, 127, 108, 70, 25, 127, 95, 60}, 76},
     {"LOW SUN BASS",  {64, 25, 32, 51, 64, 0, 32, 38, 51, 19, 102, 25, 64, 20}, 88},
+    /* (the FM-1's own) */
+    {"GLASS KEYS",    {110, 10, 80, 30, 60, 0, 40, 30, 20, 60, 0, 60, 20, 25}, 88},
+    {"WARM STRINGS",  {10, 95, 60, 15, 30, 85, 80, 60, 40, 80, 20, 120, 110, 70}, 88},
+    {"NIGHT DRIVE",   {40, 30, 50, 70, 90, 0, 30, 40, 30, 50, 40, 50, 0, 15}, 88},
+    {"SUB BOOM",      {0, 10, 25, 30, 40, 0, 20, 20, 30, 10, 127, 0, 100, 40}, 88},
+    {"CASSETTE CHOIR", {60, 60, 55, 20, 25, 90, 90, 100, 90, 90, 30, 127, 110, 80}, 88},
+    {"DUSTY RHODES",  {100, 20, 55, 15, 50, 2, 55, 50, 70, 50, 40, 70, 30, 45}, 88},
+    {"SQUARE LEAD",   {127, 40, 70, 50, 40, 5, 35, 40, 30, 45, 30, 40, 100, 40}, 88},
+    {"MOON PAD",      {30, 80, 40, 40, 60, 110, 110, 90, 60, 120, 40, 110, 120, 90}, 88},
+    {"BIT BASS",      {80, 10, 40, 60, 70, 0, 20, 10, 127, 10, 90, 0, 90, 25}, 88},
+    {"SUNSET PLUCK",  {20, 50, 60, 45, 100, 0, 45, 50, 40, 70, 10, 80, 0, 20}, 88},
 };
 #define NPRESET (sizeof PRESET / sizeof PRESET[0])
 typedef struct { const char *name; uint8_t iv[7], n; } scale_t;
@@ -87,9 +98,11 @@ static const scale_t SCALE[] = {
 #define NSCALE (sizeof SCALE / sizeof SCALE[0])
 static const char *const NOTE_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
-/* the pages: four parameters each (GLOBAL, GROOVE: their own) */
-enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, NPAGE };
-static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE"};
+
+/* the pages: four parameters each (GLOBAL, GROOVE, FX, MIXER: their own) */
+enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, PG_FX, PG_MIX, NPAGE };
+static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE", "FX", "MIXER"};
+#define NSOUNDPG 5u                             /* the pages SELECT walks */
 static const int8_t PAGE_P[4][4] = {
     {P_WAVE, P_DETUNE, P_SUB, P_CHORUS},
     {P_CUTOFF, P_RESO, P_ENVAMT, -1},
@@ -99,35 +112,54 @@ static const int8_t PAGE_P[4][4] = {
 static const char *const P_NAME[P_NPARAM] = {"WAVE", "DETUNE", "CUTOFF", "RESO", "ENV", "ATK", "REL", "WOBBLE",
                                              "AGE", "SPACE", "SUB", "CHORUS", "SUS", "DECAY"};
 
-/* ---- what survives a power-off: the sound as it is, the scale, the key, the tempo */
-#define SET_VER 1u
+/* ---- what survives a power-off: the sound as it is, the scale, the key, the tempo, the keys' level */
+#define SET_VER 2u
 static struct {
     uint8_t ver, preset, scale, root, oct, mode, bpm, ch;
-    uint8_t p[P_NPARAM], pad[2];
+    uint8_t p[P_NPARAM], live, arp;
 } set;
+/* the user's sounds (SAVE): 8, after the factory's on PRESETS; blob 1 */
+#define NUSER 8u
+#define USER_VER 1u
+static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
+static uint32_t nsounds(void) { return NPRESET + NUSER; }
+static int is_user(uint32_t i) { return i >= NPRESET && i < NPRESET + NUSER; }
 
 static void load_preset(uint32_t i)              /* (the tempo stays: the groove's) */
 {
     uint32_t k;
-    set.preset = (uint8_t)(i % NPRESET);
-    for (k = 0; k < P_NPARAM; k++) set.p[k] = PRESET[set.preset].p[k];
+    set.preset = (uint8_t)(i % nsounds());
+    for (k = 0; k < P_NPARAM; k++)
+        set.p[k] = is_user(set.preset) ? user.p[set.preset - NPRESET][k] : PRESET[set.preset].p[k];
+}
+static void step_preset(int32_t e)               /* PRESETS: the factory's, then the user's that are used */
+{
+    uint32_t i = set.preset, n = nsounds(), tries;
+    for (tries = 0; tries < n; tries++) {
+        i = (uint32_t)(((int32_t)i + (e > 0 ? 1 : -1)) % (int32_t)n + (int32_t)n) % n;
+        if (!is_user(i) || (user.used >> (i - NPRESET) & 1u)) break;
+    }
+    load_preset(i);
 }
 static void set_check(void)
 {
     uint32_t k;
-    if (set.preset >= NPRESET) set.preset = 0;
+    if (set.preset >= nsounds()) set.preset = 0;
     if (set.scale >= NSCALE) set.scale = 0;
     if (set.root > 11u) set.root = 2;
     if (set.oct < 1u || set.oct > 6u) set.oct = 3;
-    set.mode &= 1u;
+    set.mode &= 1u; set.arp &= 1u;
     if (set.bpm < 40u || set.bpm > 200u) set.bpm = 88;
     if (set.ch > 16u) set.ch = 0;
+    if (set.live > 127u) set.live = 100;
     for (k = 0; k < P_NPARAM; k++) if (set.p[k] > 127u) set.p[k] = 64;
 }
 static void set_load(void)
 {
+    if (blob_load(1, &user, sizeof user) || user.ver != USER_VER) { user.ver = USER_VER; user.used = 0; }
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
         set.ver = SET_VER; set.scale = 0; set.root = 2; set.oct = 3; set.mode = 0; set.ch = 0; set.bpm = 88;
+        set.live = 100; set.arp = 0;
         load_preset(0);
     }
     set_check();
@@ -140,6 +172,7 @@ static void set_apply(void)                      /* the settings into the sound 
     for (k = 0; k < P_NPARAM; k++) fs_p[k] = set.p[k];
     fs_bpm = set.bpm;
     midi_ch = set.ch;
+    fs_live_amp = (int32_t)(set.live * set.live) * 4 * 127 / 100;   /* (100 = unity, a square law) */
     fs_dia_root = set.root;                      /* CHORD's IN KEY: the key and the scale */
     for (k = 0; k < SCALE[set.scale].n; k++) fs_dia_iv[k] = SCALE[set.scale].iv[k];
     fs_dia_n = SCALE[set.scale].n;
@@ -155,8 +188,33 @@ static int32_t degree_note(int32_t d)            /* the 3DS app's degreeNote */
 }
 /* key k (F3 .. G5) -> its white key's index (a black key: the white one left of it) */
 static const uint8_t WHITE_OF[27] = {0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, 12, 12, 13, 14, 14, 15};
+static const int8_t BLACK_IDX[27] = {-1, 0, -1, 1, -1, 2, -1, -1, 3, -1, 4, -1, -1, 5, -1, 6, -1, 7, -1, -1, 8, -1, 9, -1, -1, 10, -1};
 static int black_key(uint32_t k) { return (0x54Au >> ((53u + k) % 12u)) & 1u; }   /* key 0 = F3 */
 static uint8_t key_notes[27][5], key_n[27];
+
+/* ARP: the notes the keys hold, up, a 16th each (the keys don't sound themselves) */
+static uint8_t arp_held[16], arp_n, arp_i, arp_note = 255;
+static uint32_t arp_t;
+static void arp_add(uint8_t n) { uint32_t i; for (i = 0; i < arp_n; i++) if (arp_held[i] == n) return; if (arp_n < 16u) arp_held[arp_n++] = n; }
+static void arp_del(uint8_t n)
+{
+    uint32_t i, j;
+    for (i = 0; i < arp_n; i++) if (arp_held[i] == n) { for (j = i + 1u; j < arp_n; j++) arp_held[j - 1u] = arp_held[j]; arp_n--; return; }
+}
+static void arp_stop(void) { if (arp_note < 128u) { key_note(0, arp_note, 0); arp_note = 255; } }
+static void arp_poll(void)
+{
+    uint32_t step = 15000u / (set.bpm ? set.bpm : 88u), i, j;
+    if (!set.arp || !arp_n) { arp_stop(); return; }
+    if (arp_note < 128u && fm1_ms - arp_t < step) return;
+    for (i = 1; i < arp_n; i++)                  /* low to high */
+        for (j = i; j && arp_held[j - 1u] > arp_held[j]; j--) { uint8_t x = arp_held[j]; arp_held[j] = arp_held[j - 1u]; arp_held[j - 1u] = x; }
+    arp_stop();
+    arp_i = (uint8_t)((arp_i + 1u) % arp_n);
+    arp_note = arp_held[arp_i];
+    key_note(1, arp_note, 100);
+    arp_t = fm1_ms;
+}
 
 static void key_down(uint32_t k)
 {
@@ -174,16 +232,22 @@ static void key_down(uint32_t k)
         c[3] = degree_note(d + 6); c[4] = degree_note(d + 8);
         for (i = 0; i < 5; i++) if (c[i] >= 0 && c[i] < 128) key_notes[k][key_n[k]++] = (uint8_t)c[i];
     }
-    for (j = 0; j < key_n[k]; j++) key_note(1, key_notes[k][j], 100);
+    for (j = 0; j < key_n[k]; j++) {
+        if (set.arp) arp_add(key_notes[k][j]);
+        else key_note(1, key_notes[k][j], 100);
+    }
 }
 static void key_up(uint32_t k)
 {
     uint32_t j;
-    for (j = 0; j < key_n[k]; j++) key_note(0, key_notes[k][j], 0);
+    for (j = 0; j < key_n[k]; j++) {
+        if (set.arp) arp_del(key_notes[k][j]);
+        else key_note(0, key_notes[k][j], 0);
+    }
     key_n[k] = 0;
 }
 
-/* ---- the screen: the name, the key and scale, the page's four, the scope and the beat */
+/* ---- the screen: the name, the key and scale, the page, the scope / the groove */
 #define C_BG    RGB(14, 16, 24)
 #define C_CREAM RGB(240, 228, 200)
 #define C_ACC   RGB(242, 140, 110)               /* the faded salmon */
@@ -201,7 +265,6 @@ static char *put_u(char *p, uint32_t v)
     *p = 0;
     return p;
 }
-
 static void strip_text(uint32_t y, uint32_t h, const felucca_font_t *f, const char *s, uint16_t c)   /* centred, on C_BG */
 {
     cv_begin(240, h, C_BG);
@@ -213,10 +276,17 @@ static void draw_head(void)
     lcd_fill(0, 0, 240, 240, C_BG);
     strip_text(4, 18, &FONT_S, "FADED  SIGNAL", C_TEAL);
 }
-static void draw_name(void)
+static uint32_t toast_t;                         /* a message over the name for a moment (SAVE, the kit) */
+static char toast[32];
+static void say(const char *a, const char *b) { put(put(toast, a), b); toast_t = fm1_ms ? fm1_ms : 1u; }
+static void draw_name(uint32_t page)
 {
-    const char *n = PRESET[set.preset].name;
-    strip_text(24, 34, text_w(&FONT_L, n) <= 236 ? &FONT_L : &FONT_S, n, C_CREAM);   /* (too wide: the small face) */
+    char s[40];
+    const char *n = is_user(set.preset) ? s : PRESET[set.preset].name;
+    if (is_user(set.preset)) put_u(put(s, "USER "), set.preset - NPRESET + 1u);
+    if (toast_t) n = toast;
+    else if (page == PG_GROOVE) { put(put(s, "KIT  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit, always */
+    strip_text(24, 34, text_w(&FONT_L, n) <= 236 ? &FONT_L : &FONT_S, n, toast_t ? C_ACC : page == PG_GROOVE ? C_TEAL : C_CREAM);
 }
 static void draw_info(void)
 {
@@ -224,23 +294,31 @@ static void draw_info(void)
     p = put(p, NOTE_NAME[set.root]); p = put(p, " "); p = put(p, SCALE[set.scale].name);
     p = put(p, "  OCT "); p = put_u(p, set.oct);
     p = put(p, set.mode ? "  CHROM" : "  SCALE");
+    if (set.arp) p = put(p, "  ARP");
     strip_text(60, 18, &FONT_S, s, C_FAINT);
+}
+static void col(int32_t x, int32_t w, int32_t y, const char *name, const char *val, uint32_t v)   /* a knob's column */
+{
+    cv_text(x + (w - text_w(&FONT_S, name)) / 2, y, &FONT_S, name, C_FAINT);
+    cv_text(x + (w - text_w(&FONT_S, val)) / 2, y + 20, &FONT_S, val, C_CREAM);
+    cv_rect(x + 8, y + 44, w - 16, 6, C_BAR);
+    cv_rect(x + 8, y + 44, (int32_t)(v * (uint32_t)(w - 16) / 127u), 6, C_TEAL);
+}
+static void page_title(uint32_t pg)
+{
+    uint32_t c;
+    cv_text((240 - text_w(&FONT_S, PAGE_NAME[pg])) / 2, 0, &FONT_S, PAGE_NAME[pg], C_ACC);
+    for (c = 0; c < NSOUNDPG; c++) cv_rect(96 + (int32_t)c * 10, 22, 6, 3, c == pg ? C_ACC : C_BAR);
 }
 static void draw_page(uint32_t pg)
 {
     uint32_t c;
     char s[24];
     cv_begin(240, 92, C_BG);
-    {   /* the page's name between the pages' dots */
-        int32_t w = text_w(&FONT_S, PAGE_NAME[pg]);
-        cv_text((240 - w) / 2, 0, &FONT_S, PAGE_NAME[pg], C_ACC);
-        for (c = 0; c < NPAGE; c++)
-            cv_rect(96 + (int32_t)c * 10, 22, 6, 3, c == pg ? C_ACC : C_BAR);
-    }
+    page_title(pg);
     for (c = 0; c < 4u; c++) {
-        int32_t x = (int32_t)c * 60;
         const char *name = "";
-        uint32_t v = 0, show = 1;
+        uint32_t v = 0;
         s[0] = 0;
         if (pg == PG_GLOBAL) {
             static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"};
@@ -262,22 +340,19 @@ static void draw_page(uint32_t pg)
             v = set.p[PAGE_P[pg][c]];
             put_u(s, v);
         } else
-            show = 0;
-        if (!show) continue;
-        cv_text(x + (60 - text_w(&FONT_S, name)) / 2, 34, &FONT_S, name, C_FAINT);
-        cv_text(x + (60 - text_w(&FONT_S, s)) / 2, 54, &FONT_S, s, C_CREAM);
-        cv_rect(x + 8, 78, 44, 6, C_BAR);
-        cv_rect(x + 8, 78, (int32_t)(v * 44u / 127u), 6, C_TEAL);
+            continue;
+        col((int32_t)c * 60, 60, 34, name, s, v);
     }
     cv_blit(0, 84);
 }
-static void draw_scope(uint32_t beat_on, uint32_t step)
+static void draw_scope(uint32_t run, int32_t step)
 {
-    uint32_t i, w = fs_scope_w;
+    uint32_t i, w = fs_scope_w, n = g_len();
     int32_t prev = 0;
     cv_begin(240, 60, C_BG);
-    for (i = 0; i < 16u && beat_on; i++)         /* the beat's steps */
-        cv_rect(8 + (int32_t)i * 14, 54, 10, 4, i == step ? C_ACC : C_BAR);
+    for (i = 0; i < 16u && run; i++)             /* the groove's steps (this page of them) */
+        cv_rect(8 + (int32_t)i * 14, 54, 10, 4, step >= 0 && (uint32_t)step % G_PS == i ? C_ACC : C_BAR);
+    (void)n;
     for (i = 0; i < 232u; i++) {                 /* the last ~21 ms, the scope */
         int32_t y = 26 - (fs_scope[(w - 232u + i) % FS_SCOPE_N] * 24) / 32768;
         if (y < 2) y = 2; if (y > 50) y = 50;
@@ -288,13 +363,14 @@ static void draw_scope(uint32_t beat_on, uint32_t step)
 }
 
 /* ---- SEQ REC (the 3DS app's): notes struck within 80 ms are one take; let go, a note goes to HEX, two or more to
- * CHORD as the chord played, on the step heard, as long as they were held */
+ * CHORD as the chord played, on the step heard, as long as they were held. The track keeps the sound it was recorded
+ * with (fs_g.snd): the keys' sound may change after, and HEX and CHORD may each have their own */
 #define JOIN_MS 80u
 static uint32_t rec_arm, g_dirty;
 static struct { uint32_t open, t0, n, held, early; int32_t step; uint8_t note[G_CHORD_MAX]; } take;
 static void take_commit(void)
 {
-    uint32_t n = take.n, i, j, len, t, ms;
+    uint32_t n = take.n, i, j, len, t, ms, h;
     int32_t s = take.step;
     if (!n || s < 0) return;
     for (i = 1; i < n; i++)                      /* low to high */
@@ -303,15 +379,18 @@ static void take_commit(void)
         }
     ms = fm1_ms - take.t0;                       /* how long it was held, in steps (a 16th: 15000 / bpm ms) */
     len = (ms * fs_bpm + 7500u) / 15000u;
-    len = len < 1u ? 1u : len > G_NS ? G_NS : len;
+    len = len < 1u ? 1u : len > g_len() ? g_len() : len;
     t = n == 1u ? M_HEX : M_CHORD;
-    fs_g.note[t - M_HEX][s] = take.note[0];
-    fs_g.len[t - M_HEX][s] = (uint8_t)len;
+    h = t - M_HEX;
+    fs_g.note[h][s] = take.note[0];
+    fs_g.len[h][s] = (uint8_t)len;
     if (t == M_CHORD) {
         fs_g.nv[s] = (uint8_t)n;
         for (i = 0; i < n; i++) fs_g.iv[s][i] = (int8_t)(take.note[i] - take.note[0]);
     }
-    fs_g.steps[t] |= (uint16_t)(1u << s);
+    for (i = 0; i < P_NPARAM; i++) fs_g.snd[h][i] = set.p[i];   /* the sound it was played with */
+    fs_g.snd_ok |= (uint8_t)(1u << h);
+    g_set(t, (uint32_t)s, 1);
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
 }
@@ -322,7 +401,7 @@ static void rec_on(uint32_t note)
     if (!take.open) {
         take.open = 1; take.t0 = fm1_ms; take.n = take.held = 0;
         take.early = fs_gfrac >= 512u;           /* nearer the next step than this one */
-        take.step = take.early ? (fs_gstep + 1) % (int32_t)G_NS : fs_gstep;
+        take.step = take.early ? (fs_gstep + 1) % (int32_t)g_len() : fs_gstep;
     }
     if (take.n < G_CHORD_MAX) take.note[take.n++] = (uint8_t)note;
     take.held++;
@@ -335,61 +414,112 @@ static void rec_off(uint32_t note)
     if (!take.held) { take_commit(); take.open = 0; }
 }
 
-/* ---- the GROOVE page: the six tracks' 16 steps, the playhead, the track's four (or the held step's) */
+/* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD"};
-static const char *const G_PNAME[2][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "SWING", "TEMPO"}};
-static uint32_t g_track = M_KICK, g_bank;
+static const char *const G_PNAME[2][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}};
+static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held (HEX / CHORD: its note and length on the knobs) */
 static void note_name(char *s, uint32_t n) { put_u(put(s, NOTE_NAME[n % 12u]), n / 12u - 1u); }
 static void draw_groove(int32_t ps)
 {
-    uint32_t t, s;
+    uint32_t t, s, p;
     cv_begin(240, 92, C_BG);
     for (t = 0; t < G_NT; t++) {
         int32_t y = 2 + (int32_t)t * 15;
         uint32_t muted = fs_g.mute >> t & 1u;
         cv_text(2, y - 1, &FONT_S, G_TNAME[t], t == g_track ? C_ACC : muted ? C_BAR : C_FAINT);
-        for (s = 0; s < G_NS; s++) {
-            uint32_t on = fs_g.steps[t] >> s & 1u;
+        for (s = 0; s < G_PS; s++) {
+            uint32_t st = g_view * G_PS + s, on = g_on(t, st);
             uint16_t c = on ? (muted ? C_FAINT : t == g_track ? C_ACC : C_TEAL) : C_BAR;
-            if ((int32_t)s == ps) c = on ? C_CREAM : C_FAINT;
+            if ((int32_t)st == ps) c = on ? C_CREAM : C_FAINT;
+            if (st >= g_len()) c = on ? C_FAINT : RGB(28, 30, 40);   /* (past the pattern's end) */
             cv_rect(36 + (int32_t)s * 13, y, 11, 12, c);
         }
     }
+    for (p = 0; p < 4u; p++)                     /* the pages: this one, the pattern's, the playhead's */
+        cv_rect(196 + (int32_t)p * 11, 0, 8, 0 + 1, RGB(0, 0, 0)), (void)0;
     cv_blit(0, 84);
 }
 static void draw_gparams(void)
 {
-    uint32_t c, v;
+    uint32_t c, v, p;
     char s[16];
     cv_begin(240, 60, C_BG);
+    for (p = 0; p < 4u; p++) {                   /* the 4 pages: the one shown bright, the pattern's dim, the rest off */
+        uint16_t pc = p == g_view ? C_ACC : p < fs_g.pages ? C_FAINT : C_BAR;
+        cv_rect(84 + (int32_t)p * 18, 0, 14, 4, pc);
+    }
     for (c = 0; c < 4u; c++) {
-        int32_t x = (int32_t)c * 60;
         const char *name = G_PNAME[g_bank][c];
         s[0] = 0;
         if (g_held >= 0 && g_track >= M_HEX && g_bank == 0u) {   /* the held step */
-            uint32_t h = g_track - M_HEX;
             static const char *const HN[4] = {"NOTE", "LENGTH", "CHORD", ""};
             name = HN[c];
-            if (c == 0u) { v = fs_step_note(g_track, (uint32_t)g_held); note_name(s, v); }
+            if (c == 0u) { v = (uint32_t)fs_step_note(g_track, (uint32_t)g_held); note_name(s, v); }
             else if (c == 1u) { v = fs_step_len(g_track, (uint32_t)g_held); put_u(s, v); v = v * 127u / G_NS; }
             else if (c == 2u && g_track == M_CHORD) { put(s, fs_g.nv[g_held] ? "PLAYED" : "SHAPE"); v = fs_g.nv[g_held] ? 127u : 0u; }
             else continue;
-            (void)h;
         } else if (g_bank == 0u) {
             v = fs_g.prm[g_track][c];
             if (c == 0u && g_track >= M_HEX) note_name(s, v); else put_u(s, v);
         } else if (c < 2u) { v = fs_g.prm[g_track][G_VOL + c]; put_u(s, v); }
-        else if (c == 2u) { put_u(s, fs_g.swing); v = (fs_g.swing - 50u) * 127u / 25u; }
+        else if (c == 2u) { put_u(s, fs_g.pages); v = fs_g.pages * 127u / 4u; }
         else { put_u(s, set.bpm); v = (set.bpm - 40u) * 127u / 160u; }
-        cv_text(x + (60 - text_w(&FONT_S, name)) / 2, 6, &FONT_S, name, C_FAINT);
-        cv_text(x + (60 - text_w(&FONT_S, s)) / 2, 24, &FONT_S, s, C_CREAM);
-        cv_rect(x + 8, 46, 44, 6, C_BAR);
-        cv_rect(x + 8, 46, (int32_t)(v * 44u / 127u), 6, C_TEAL);
+        col((int32_t)c * 60, 60, 6, name, s, v);
     }
     cv_blit(0, 178);
 }
-static const int8_t BLACK_IDX[27] = {-1, 0, -1, 1, -1, 2, -1, -1, 3, -1, 4, -1, -1, 5, -1, 6, -1, 7, -1, -1, 8, -1, 9, -1, -1, 10, -1};
+
+/* ---- the FX page: the 12 drop-in FX on the first 12 white keys (held, or latched with SEL), x / y on KNOB 1 / 2 */
+static uint32_t fx_latch, fx_focus;
+static void draw_fx(void)
+{
+    uint32_t i;
+    char s[16];
+    cv_begin(240, 92, C_BG);
+    for (i = 0; i < FX_N; i++) {
+        int32_t x = 2 + (int32_t)(i % 4u) * 60, y = (int32_t)(i / 4u) * 24;
+        uint32_t on = fx_on >> i & 1u;
+        cv_rect(x, y, 56, 20, on ? C_ACC : i == fx_focus ? C_FAINT : C_BAR);
+        cv_text(x + (56 - text_w(&FONT_S, FX_NAME[i])) / 2, y + 2, &FONT_S, FX_NAME[i], on ? C_BG : C_CREAM);
+    }
+    cv_text(4, 74, &FONT_S, fx_latch ? "SEL: LATCH" : "SEL: HOLD", C_FAINT);
+    cv_blit(0, 84);
+    cv_begin(240, 60, C_BG);
+    put_u(s, fx_x[fx_focus]); col(0, 120, 6, FX_XL[fx_focus], s, fx_x[fx_focus]);
+    put_u(s, fx_y[fx_focus]); col(120, 120, 6, FX_YL[fx_focus], s, fx_y[fx_focus]);
+    cv_blit(0, 178);
+}
+
+/* ---- the MIXER page (EDIT): the six tracks' levels, the keys' level, the swing */
+static uint32_t mix_bank;
+static const char *const MIX_NAME[2][4] = {{"KCK", "SNR", "MTL", "PRC"}, {"HEX", "CHD", "LIVE", "SWING"}};
+static uint32_t mix_get(uint32_t b, uint32_t c)
+{
+    if (b == 0u) return fs_g.prm[c][G_VOL];
+    if (c < 2u) return fs_g.prm[M_HEX + c][G_VOL];
+    if (c == 2u) return set.live;
+    return fs_g.swing;
+}
+static void draw_mix(void)
+{
+    uint32_t b, c;
+    char s[8];
+    cv_begin(240, 152, C_BG);
+    cv_text((240 - text_w(&FONT_S, "MIXER")) / 2, 0, &FONT_S, "MIXER", C_ACC);
+    for (b = 0; b < 2u; b++)
+        for (c = 0; c < 4u; c++) {               /* eight faders: the bank the knobs turn lit */
+            int32_t x = 4 + (int32_t)(b * 4u + c) * 29, top = 26, h = 96;
+            uint32_t v = mix_get(b, c), sw = b == 1u && c == 3u;
+            uint32_t fill = sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;
+            cv_rect(x + 8, top, 10, h, C_BAR);
+            cv_rect(x + 8, top + h - (int32_t)fill, 10, (int32_t)fill, b == mix_bank ? C_TEAL : C_FAINT);
+            cv_text(x + (26 - text_w(&FONT_S, MIX_NAME[b][c])) / 2, top + h + 4, &FONT_S, MIX_NAME[b][c], b == mix_bank ? C_CREAM : C_FAINT);
+            put_u(s, v);
+            cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 22, &FONT_S, s, C_FAINT);
+        }
+    cv_blit(0, 84);
+}
 
 /* ---- MIDI in: from the main loop, and from app_idle while the screen draws (idle_ok) */
 static uint32_t idle_ok;
@@ -400,11 +530,29 @@ static void app_idle(void)
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+/* SAVE: the sound as a user sound (over the user sound playing, else into the first free; all 8 used: the oldest) */
+static uint32_t user_next;
+static void save_user(void)
+{
+    uint32_t i, slot = NUSER, k;
+    if (is_user(set.preset)) slot = set.preset - NPRESET;
+    else for (i = 0; i < NUSER; i++) if (!(user.used >> i & 1u)) { slot = i; break; }
+    if (slot == NUSER) { slot = user_next % NUSER; user_next++; }
+    for (k = 0; k < P_NPARAM; k++) user.p[slot][k] = set.p[k];
+    user.used |= (uint8_t)(1u << slot);
+    set.preset = (uint8_t)(NPRESET + slot);
+    {
+        char s[4];
+        put_u(s, slot + 1u);
+        say("SAVED  USER ", s);
+    }
+}
+
 static void app_main(void)
 {
     uint32_t prev = 0, k, t_change = 0, dirty = 0, page = PG_TONE, scope_t = 0;
     uint32_t name_drawn = ~0u, info_drawn = ~0u, page_drawn = ~0u, page_sig = ~0u;
-    uint32_t page_back = PG_TONE, page_was = PG_TONE, gdirty = 0, gp_drawn = 0;
+    uint32_t page_back = PG_TONE, page_was = PG_TONE, gdirty = 0, udirty = 0, gp_drawn = 0;
     set_load();
     set_apply();
     draw_head();
@@ -423,13 +571,22 @@ static void app_main(void)
         for (k = 0; k < 27u; k++) {
             if (up >> k & 1u) {
                 key_up(k);                       /* (a note started on another page ends) */
-                if (!black_key(k) && g_held == (int32_t)WHITE_OF[k]) g_held = -1;
+                if (!black_key(k) && g_held == (int32_t)(g_view * G_PS + WHITE_OF[k])) g_held = -1;
+                if (page == PG_FX && !black_key(k) && WHITE_OF[k] < FX_N && !fx_latch) fx_on &= (uint16_t)~(1u << WHITE_OF[k]);
             }
             if (!(down >> k & 1u)) continue;
+            if (page == PG_FX) {                 /* a drop-in FX: held (or latched) */
+                if (!black_key(k) && WHITE_OF[k] < FX_N) {
+                    fx_focus = WHITE_OF[k];
+                    if (fx_latch) fx_on ^= (uint16_t)(1u << fx_focus); else fx_on |= (uint16_t)(1u << fx_focus);
+                }
+                continue;
+            }
             if (page != PG_GROOVE) { key_down(k); continue; }
-            if (!black_key(k)) {                 /* a step: on / off, and held (HEX / CHORD: the knobs edit it) */
-                fs_g.steps[g_track] ^= (uint16_t)(1u << WHITE_OF[k]);
-                g_held = WHITE_OF[k];
+            if (!black_key(k)) {                 /* a step (of the page shown): on / off, and held */
+                uint32_t st = g_view * G_PS + WHITE_OF[k];
+                g_set(g_track, st, !g_on(g_track, st));
+                g_held = (int32_t)st;
                 g_dirty = 1;
             } else if (BLACK_IDX[k] < (int8_t)G_NT) {   /* black keys 1-6: the tracks' mutes */
                 fs_g.mute ^= (uint8_t)(1u << BLACK_IDX[k]);
@@ -438,37 +595,67 @@ static void app_main(void)
         }
 
         b = fm1_input_edges(&rel);               /* buttons pressed since the last call */
-        if (b & (1u << BTN_OCT_DOWN) && set.oct > 1u) { set.oct--; chg = 1; }
-        if (b & (1u << BTN_OCT_UP) && set.oct < 6u) { set.oct++; chg = 1; }
+        if (page == PG_GROOVE) {                 /* GROOVE: OCT- / OCT+ the page of steps shown */
+            if (b & (1u << BTN_OCT_DOWN) && g_view > 0u) g_view--;
+            if (b & (1u << BTN_OCT_UP) && g_view < 3u) g_view++;
+        } else {
+            if (b & (1u << BTN_OCT_DOWN) && set.oct > 1u) { set.oct--; chg = 1; }
+            if (b & (1u << BTN_OCT_UP) && set.oct < 6u) { set.oct++; chg = 1; }
+        }
         if (b & (1u << BTN_SEL)) {
             if (page == PG_GROOVE) g_bank ^= 1u;  /* GROOVE: the knobs' other four */
+            else if (page == PG_FX) { fx_latch ^= 1u; if (!fx_latch) fx_on = 0; }
+            else if (page == PG_MIX) mix_bank ^= 1u;
             else { set.mode ^= 1u; chg = 1; }
         }
         if (b & (1u << BTN_PLAY)) fs_play ^= 1u;  /* the groove, from any page */
         if (b & (1u << BTN_REC)) rec_arm ^= 1u;   /* SEQ REC */
         if (b & (1u << BTN_SEQ)) { if (page == PG_GROOVE) page = page_back; else { page_back = page; page = PG_GROOVE; } }
-        if (b & (1u << BTN_EDIT)) page = PG_TONE;
+        if (b & (1u << BTN_ARP)) {
+            if (page == PG_GROOVE) { for (k = 0; k < 4u; k++) fs_g.steps[g_track][k] = 0; g_dirty = 1; say("CLEARED  ", G_TNAME[g_track]); }
+            else { arp_stop(); arp_n = 0; set.arp ^= 1u; chg = 1; say(set.arp ? "ARP  ON" : "ARP  OFF", ""); }
+        }
+        if (b & (1u << BTN_SAVE)) {
+            if (page == PG_GROOVE) { gdirty = 1; t_change = fm1_ms - 2001u; say("GROOVE  SAVED", ""); }
+            else { save_user(); udirty = dirty = 1; t_change = fm1_ms - 2001u; }
+        }
+        if (b & (1u << BTN_EDIT)) page = page == PG_MIX ? PG_TONE : PG_MIX;   /* EDIT: the mixer */
         if (b & (1u << BTN_LFO)) page = PG_FILTER;
         if (b & (1u << BTN_ENV)) page = PG_ENV;
-        if (b & (1u << BTN_FX)) page = PG_TAPE;
+        if (b & (1u << BTN_FX)) page = page == PG_FX ? PG_TAPE : PG_FX;      /* FX: the drop-ins, again: TAPE */
         if (b & (1u << BTN_GLO)) page = page == PG_GLOBAL ? PG_TONE : PG_GLOBAL;
         if (b & (1u << BTN_HOME)) page = PG_TONE;
-        if (b & (1u << BTN_SAVE)) { t_change = fm1_ms - 2001u; dirty = 1; }
-        if (page == PG_GROOVE && (b & (1u << BTN_ARP))) { fs_g.steps[g_track] = 0; g_dirty = 1; }   /* clear the track */
-        if (page == PG_GROOVE && page_was != PG_GROOVE)   /* (the notes the keys were holding end) */
+        if (page != page_was && (page == PG_GROOVE || page == PG_FX))   /* (the notes the keys were holding end) */
             for (k = 0; k < 27u; k++) key_up(k);
         page_was = page;
-        if ((e = fm1_enc_take(ENC_SELECT)) != 0 && page != PG_GROOVE) page = (uint32_t)clampi((int32_t)page + e, 0, PG_GLOBAL);
+        if ((e = fm1_enc_take(ENC_SELECT)) != 0 && page < NSOUNDPG) page = (uint32_t)clampi((int32_t)page + e, 0, NSOUNDPG - 1);
         if ((e = fm1_enc_take(ENC_PRESETS)) != 0) {
-            if (page == PG_GROOVE) { fs_groove_kit((uint32_t)(((int32_t)fs_g.kit + e) % (int32_t)G_NKIT + (int32_t)G_NKIT)); g_dirty = 1; }
-            else { load_preset((uint32_t)(((int32_t)set.preset + e) % (int32_t)NPRESET + (int32_t)NPRESET)); chg = 1; }
+            if (page == PG_GROOVE) {
+                fs_groove_kit((uint32_t)(((int32_t)fs_g.kit + e) % (int32_t)G_NKIT + (int32_t)G_NKIT));
+                say("KIT  ", FS_KIT[fs_g.kit].name);
+                g_dirty = 1;
+            } else { step_preset(e); chg = 1; }
         }
         if ((e = fm1_enc_take(ENC_ALGORITHM)) != 0) {
             if (page == PG_GROOVE) g_track = (uint32_t)clampi((int32_t)g_track + e, 0, G_NT - 1);
+            else if (page == PG_FX) fx_focus = (uint32_t)clampi((int32_t)fx_focus + e, 0, FX_N - 1);
             else { set.scale = (uint8_t)(((int32_t)set.scale + e) % (int32_t)NSCALE + (int32_t)NSCALE) % NSCALE; chg = 1; }
         }
         for (k = 0; k < 4u; k++) {
             if ((e = fm1_enc_take(ENC_KNOB1 + k)) == 0) continue;
+            if (page == PG_FX) {
+                volatile uint8_t *p = k == 0u ? &fx_x[fx_focus] : k == 1u ? &fx_y[fx_focus] : 0;
+                if (p) *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
+                continue;
+            }
+            if (page == PG_MIX) {
+                if (mix_bank == 0u) fs_g.prm[k][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[k][G_VOL] + e * 2, 0, 127);
+                else if (k < 2u) fs_g.prm[M_HEX + k][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[M_HEX + k][G_VOL] + e * 2, 0, 127);
+                else if (k == 2u) { set.live = (uint8_t)clampi((int32_t)set.live + e * 2, 0, 127); chg = 1; }
+                else fs_g.swing = (uint8_t)clampi((int32_t)fs_g.swing + e, 50, 75);
+                g_dirty = 1;
+                continue;
+            }
             if (page == PG_GROOVE) {
                 if (g_held >= 0 && g_track >= M_HEX && g_bank == 0u) {   /* the held step: note, length, chord */
                     uint32_t h = g_track - M_HEX, s = (uint32_t)g_held;
@@ -481,7 +668,7 @@ static void app_main(void)
                 } else if (k < 2u) {
                     uint8_t *p = &fs_g.prm[g_track][G_VOL + k];
                     *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
-                } else if (k == 2u) fs_g.swing = (uint8_t)clampi((int32_t)fs_g.swing + e, 50, 75);
+                } else if (k == 2u) fs_g.pages = (uint8_t)clampi((int32_t)fs_g.pages + e, 1, 4);
                 else { set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200); chg = 1; }
                 g_dirty = 1;
                 continue;
@@ -499,56 +686,73 @@ static void app_main(void)
         if (chg) { set_apply(); dirty = 1; t_change = fm1_ms; }
 
         midi_poll(0);
+        arp_poll();
 
-        for (k = 0; k < 27u; k++) {              /* the keys held, lit; GROOVE: the track's steps, the mutes */
+        for (k = 0; k < 27u; k++) {              /* the keys held, lit; GROOVE: the steps, the mutes; FX: the FX on */
             uint32_t on = keys >> k & 1u;
             if (page == PG_GROOVE) {
                 if (!black_key(k)) {
-                    on = fs_g.steps[g_track] >> WHITE_OF[k] & 1u;
-                    if ((int32_t)WHITE_OF[k] == fs_gstep) on ^= 1u;   /* the playhead, inverted */
+                    uint32_t st = g_view * G_PS + WHITE_OF[k];
+                    on = g_on(g_track, st);
+                    if ((int32_t)st == fs_gstep) on ^= 1u;   /* the playhead, inverted */
                 } else on = BLACK_IDX[k] < (int8_t)G_NT && !(fs_g.mute >> BLACK_IDX[k] & 1u);
-            }
+            } else if (page == PG_FX)
+                on = !black_key(k) && WHITE_OF[k] < FX_N && (fx_on >> WHITE_OF[k] & 1u);
             fm1_led_key(KEY_LED(k), on);
         }
         fm1_led_key(BTN_SEQ, page == PG_GROOVE);
         fm1_led_key(BTN_REC, rec_arm);
-        fm1_led_key(BTN_OCT_DOWN, set.oct < 3u);
-        fm1_led_key(BTN_OCT_UP, set.oct > 3u);
-        fm1_led_key(BTN_SEL, set.mode);
-        fm1_led_key(BTN_EDIT, page == PG_TONE);
+        fm1_led_key(BTN_ARP, set.arp);
+        fm1_led_key(BTN_OCT_DOWN, page == PG_GROOVE ? g_view > 0u : set.oct < 3u);
+        fm1_led_key(BTN_OCT_UP, page == PG_GROOVE ? g_view < 3u : set.oct > 3u);
+        fm1_led_key(BTN_SEL, page == PG_GROOVE ? g_bank : page == PG_FX ? fx_latch : page == PG_MIX ? mix_bank : set.mode);
+        fm1_led_key(BTN_EDIT, page == PG_MIX);
         fm1_led_key(BTN_LFO, page == PG_FILTER);
         fm1_led_key(BTN_ENV, page == PG_ENV);
-        fm1_led_key(BTN_FX, page == PG_TAPE);
+        fm1_led_key(BTN_FX, page == PG_FX || page == PG_TAPE);
         fm1_led_key(BTN_GLO, page == PG_GLOBAL);
+        fm1_led_key(BTN_HOME, page == PG_TONE);
         fm1_led_key(BTN_PLAY, fs_play && (fs_gstep & 3) != 3);
 
         idle_ok = 1;                             /* the drawing below may read MIDI meanwhile (LCD_IDLE) */
-        if (set.preset != name_drawn) { name_drawn = set.preset; draw_name(); }
-        info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12;
+        if (toast_t && fm1_ms - toast_t > 1500u) toast_t = 0;
+        {
+            uint32_t ns = set.preset | (page == PG_GROOVE) << 6 | fs_g.kit << 7 | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
+            if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
+        }
+        info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13;
         if (info != info_drawn) { info_drawn = info; draw_info(); }
-        sig = page | (uint32_t)set.bpm << 4 | (uint32_t)set.ch << 12 | (uint32_t)set.root << 17;
-        if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22;   /* (the CPU figure, as it moves) */
-        for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
         if (page == PG_GROOVE) {                 /* the grid (and the playhead), the track's four */
             const uint8_t *gb = (const uint8_t *)&fs_g;
-            uint32_t gp = g_track | g_bank << 3 | (uint32_t)(g_held + 1) << 4, gg;
+            uint32_t gp = g_track | g_bank << 3 | (uint32_t)(g_held + 1) << 4 | g_view << 11, gg;
             for (k = 0; k < sizeof fs_g; k++) gp = gp * 31u + gb[k];
             gp = gp * 31u + set.bpm;
             gg = gp * 31u + (uint32_t)(fs_gstep + 1);
             if (page_drawn != PG_GROOVE || gp != gp_drawn) { gp_drawn = gp; draw_gparams(); }
             if (page_drawn != PG_GROOVE || gg != page_sig) { page_sig = gg; draw_groove(fs_gstep); }
             page_drawn = PG_GROOVE;
+        } else if (page == PG_FX) {
+            sig = fx_on | fx_focus << 12 | fx_latch << 16 | (uint32_t)fx_x[fx_focus] << 17 | (uint32_t)fx_y[fx_focus] << 24;
+            if (page_drawn != PG_FX || sig != page_sig) { page_drawn = PG_FX; page_sig = sig; draw_fx(); }
+        } else if (page == PG_MIX) {
+            sig = mix_bank | (uint32_t)set.live << 1 | (uint32_t)fs_g.swing << 8;
+            for (k = 0; k < G_NT; k++) sig = sig * 31u + fs_g.prm[k][G_VOL];
+            if (page_drawn != PG_MIX || sig != page_sig) { page_drawn = PG_MIX; page_sig = sig; draw_mix(); }
         } else {
+            sig = page | (uint32_t)set.bpm << 4 | (uint32_t)set.ch << 12 | (uint32_t)set.root << 17;
+            if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22;   /* (the CPU figure, as it moves) */
+            for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
-            if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, (uint32_t)fs_gstep); }   /* ~15 a second */
+            if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
         }
         idle_ok = 0;
         if (g_dirty) { g_dirty = 0; gdirty = 1; t_change = fm1_ms; }
 
-        if ((dirty || gdirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped (an
-                                                 * erase stalls the sound) */
+        if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
+                                                 * (an erase stalls the sound) */
             if (dirty) { set_check(); settings_save(&set, sizeof set); dirty = 0; }
             if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); gdirty = 0; }
+            if (udirty) { blob_save(1, &user, sizeof user); udirty = 0; }
         }
     }
 }

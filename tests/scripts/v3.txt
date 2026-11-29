@@ -1,0 +1,16 @@
+# Faded Signal FM-1: a chord held across the groove's loop (it must ring on), the FX page, the mixer, a kit change
+1000 btn 12
+2000 keys 0x2
+7500 keys 0x0
+7600 shot
+8000 btn 2
+8200 keys 0x10
+8600 shot
+9200 keys 0x0
+9400 btn 6
+9600 shot
+10000 btn 11
+10200 enc 6 1
+10300 shot
+11000 btn 12
+12000 end

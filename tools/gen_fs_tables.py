@@ -68,6 +68,8 @@ table("FS_METAL_INC", "uint32_t", [round(205.3 * 2.0 ** ((p - 64) / 32.0) * INC)
 table("FS_PERC_INC", "uint32_t", [round(50.0 * 16.0 ** (p / 127.0) * INC) for p in range(128)], 8)
 table("FS_PAN", "uint16_t", [round(min(math.sqrt(2.0 * (1.0 - p / 127.0)), 1.0) * 65535.0) for p in range(128)], 16)   # equal-power, capped
 table("FS_KIT_LP", "uint16_t", [onepole(hz) for hz in (5500, 8000, 3800, 2400, 4500, 16000)], 6)
+# the FX page (the 3DS app's fx.c): VINYL's tone, a one-pole at 2.5 .. 8.5 kHz
+table("FS_VINYL_LP", "uint16_t", [onepole(2500.0 + y / 127.0 * 6000.0) for y in range(128)], 16)
 
 open(sys.argv[1], "w", newline="\n").write("\n".join(out) + "\n")
 print("fs_tables:", len(g), "filter coefficients,", len(c), "clip points ->", sys.argv[1])
