@@ -44,7 +44,9 @@ static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4
 /* p-locks: a step's own PITCH DECAY COLOR SHAPE VOL PAN (0 = the track's, else the value + 1). Saved apart (blob 2), so a
  * groove from before them loads as it was. */
 #define G_NLK 6u                                /* PITCH DECAY COLOR SHAPE VOL PAN */
-static uint8_t fs_lk[G_NT][G_NS][G_NLK];
+#define FS_LK_MAGIC 0x4B4C5346u                 /* "FSLK": blob 2 is the locks only with it (not another firmware's data) */
+static struct { uint32_t magic; uint8_t lk[G_NT][G_NS][G_NLK]; } fs_lkf;
+#define fs_lk fs_lkf.lk
 static uint32_t g_locked(uint32_t t, uint32_t s)
 {
     uint32_t k;

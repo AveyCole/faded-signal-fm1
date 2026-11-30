@@ -133,13 +133,34 @@ static void load_preset(uint32_t i)              /* (the tempo stays: the groove
     for (k = 0; k < P_NPARAM; k++)
         set.p[k] = is_user(set.preset) ? user.p[set.preset - NPRESET][k] : PRESET[set.preset].p[k];
 }
-static void step_preset(int32_t e)               /* PRESETS: the factory's, then the user's that are used */
+static uint32_t next_preset(uint32_t i, int32_t e)   /* the factory's, then the user's that are used */
 {
-    uint32_t i = set.preset, n = nsounds(), tries;
+    uint32_t n = nsounds(), tries;
     for (tries = 0; tries < n; tries++) {
         i = (uint32_t)(((int32_t)i + (e > 0 ? 1 : -1)) % (int32_t)n + (int32_t)n) % n;
         if (!is_user(i) || (user.used >> (i - NPRESET) & 1u)) break;
     }
+    return i;
+}
+static char *put(char *p, const char *a);
+static char *put_u(char *p, uint32_t v);
+static char *preset_name(char *s, uint32_t i)
+{
+    if (is_user(i)) put_u(put(s, "USER "), i - NPRESET + 1u); else put(s, PRESET[i % NPRESET].name);
+    return s;
+}
+/* GROOVE, HEX or CHORD selected: PRESETS gives the track a sound of its own (fs_g.pad[h]: the preset + 1) */
+static void track_preset(uint32_t h, int32_t e)
+{
+    uint32_t i = fs_g.pad[h] ? fs_g.pad[h] - 1u : set.preset, k;
+    i = next_preset(i, e);
+    for (k = 0; k < P_NPARAM; k++) fs_g.snd[h][k] = is_user(i) ? user.p[i - NPRESET][k] : PRESET[i].p[k];
+    fs_g.snd_ok |= (uint8_t)(1u << h);
+    fs_g.pad[h] = (uint8_t)(i + 1u);
+}
+static void step_preset(int32_t e)               /* PRESETS: the factory's, then the user's that are used */
+{
+    uint32_t i = next_preset(set.preset, e);
     load_preset(i);
 }
 static void set_check(void)
@@ -166,7 +187,12 @@ static void set_load(void)
     set_check();
     if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) fs_groove_default();   /* the groove: blob 0 */
     fs_groove_check();
-    if (blob_load(2, fs_lk, sizeof fs_lk)) { uint8_t *b = &fs_lk[0][0][0]; uint32_t i; for (i = 0; i < sizeof fs_lk; i++) b[i] = 0; }
+    if (fs_g.pad[0] > nsounds()) fs_g.pad[0] = 0;   /* HEX / CHORD: the preset they play (+ 1) */
+    if (fs_g.pad[1] > nsounds()) fs_g.pad[1] = 0;
+    if (blob_load(2, &fs_lkf, sizeof fs_lkf) || fs_lkf.magic != FS_LK_MAGIC) {   /* none, or not ours: no locks */
+        uint8_t *b = &fs_lk[0][0][0]; uint32_t i;
+        for (i = 0; i < sizeof fs_lk; i++) b[i] = 0;
+    }
     fs_lk_check();                               /* the p-locks: blob 2 */
 }
 static void set_apply(void)                      /* the settings into the sound */
@@ -290,7 +316,13 @@ static void draw_name(uint32_t page)
     const char *n = is_user(set.preset) ? s : PRESET[set.preset].name;
     if (is_user(set.preset)) put_u(put(s, "USER "), set.preset - NPRESET + 1u);
     if (toast_t) n = toast;
-    else if (page == PG_GROOVE) { put(put(s, "KIT  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit, always */
+    else if (page == PG_GROOVE && g_track >= M_HEX) {   /* HEX / CHORD: the sound the track plays */
+        uint32_t h = g_track - M_HEX;
+        char *p = put(s, G_TNAME[g_track]); p = put(p, "  ");
+        if (fs_g.pad[h]) preset_name(p, fs_g.pad[h] - 1u); else put(p, fs_g.snd_ok >> h & 1u ? "RECORDED" : "MAIN SOUND");
+        n = s;
+    }
+    else if (page == PG_GROOVE) { put(put(s, "KIT  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit */
     else if (page == PG_GENIE) { put(put(s, "GENIE  "), G_TNAME[g_track]); n = s; }
     strip_text(24, 34, text_w(&FONT_L, n) <= 236 ? &FONT_L : &FONT_S, n, toast_t ? C_ACC : page == PG_GROOVE ? C_TEAL : C_CREAM);
 }
@@ -396,6 +428,7 @@ static void take_commit(void)
     }
     for (i = 0; i < P_NPARAM; i++) fs_g.snd[h][i] = set.p[i];   /* the sound it was played with */
     fs_g.snd_ok |= (uint8_t)(1u << h);
+    fs_g.pad[h] = (uint8_t)(set.preset + 1u);   /* (the preset it was played with) */
     g_set(t, (uint32_t)s, 1);
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
@@ -618,7 +651,7 @@ static void draw_fx(void)
 
 /* ---- the MIXER page (EDIT): the six tracks' levels, the keys' level, the swing */
 static uint32_t mix_bank;
-static const char *const MIX_NAME[2][4] = {{"KCK", "SNR", "MTL", "PRC"}, {"HEX", "CHD", "LIVE", "SWING"}};
+static const char *const MIX_NAME[2][4] = {{"KCK", "SNR", "MTL", "PRC"}, {"HEX", "CHD", "LIV", "SWG"}};
 static uint32_t mix_get(uint32_t b, uint32_t c)
 {
     if (b == 0u) return fs_g.prm[c][G_VOL];
@@ -626,24 +659,40 @@ static uint32_t mix_get(uint32_t b, uint32_t c)
     if (c == 2u) return set.live;
     return fs_g.swing;
 }
-static void draw_mix(void)
+static uint32_t mix_knob, mix_knob_t;            /* the knob turned last (+ 1), and when: its label at the bottom */
+static void draw_mix_body(void)
 {
     uint32_t b, c;
-    char s[8];
-    cv_begin(240, 152, C_BG);
+    char s[40];
     cv_text((240 - text_w(&FONT_S, "MIXER")) / 2, 0, &FONT_S, "MIXER", C_ACC);
     for (b = 0; b < 2u; b++)
-        for (c = 0; c < 4u; c++) {               /* eight faders: the bank the knobs turn lit */
-            int32_t x = 4 + (int32_t)(b * 4u + c) * 29, top = 26, h = 96;
-            uint32_t v = mix_get(b, c), sw = b == 1u && c == 3u;
+        for (c = 0; c < 4u; c++) {               /* eight faders: the bank the knobs turn lit, its knob numbers */
+            int32_t x = 4 + (int32_t)(b * 4u + c) * 29, top = 22, h = 66;
+            uint32_t v = mix_get(b, c), sw = b == 1u && c == 3u, on = b == mix_bank;
             uint32_t fill = sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;
+            uint32_t hot = on && mix_knob == c + 1u;
             cv_rect(x + 8, top, 10, h, C_BAR);
-            cv_rect(x + 8, top + h - (int32_t)fill, 10, (int32_t)fill, b == mix_bank ? C_TEAL : C_FAINT);
-            cv_text(x + (26 - text_w(&FONT_S, MIX_NAME[b][c])) / 2, top + h + 4, &FONT_S, MIX_NAME[b][c], b == mix_bank ? C_CREAM : C_FAINT);
+            cv_rect(x + 8, top + h - (int32_t)fill, 10, (int32_t)fill, hot ? C_ACC : on ? C_TEAL : C_FAINT);
+            cv_text(x + (26 - text_w(&FONT_S, MIX_NAME[b][c])) / 2, top + h + 2, &FONT_S, MIX_NAME[b][c], hot ? C_ACC : on ? C_CREAM : C_FAINT);
             put_u(s, v);
-            cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 22, &FONT_S, s, C_FAINT);
+            cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 20, &FONT_S, s, on ? C_CREAM : C_FAINT);
+            if (on) { put_u(put(s, "K"), c + 1u); cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 38, &FONT_S, s, hot ? C_ACC : C_TEAL); }
         }
-    cv_blit(0, 84);
+    if (mix_knob) {                              /* the knob being turned, by name */
+        static const char *const LONG[2][4] = {{"KICK", "SNARE", "METAL", "PERC"}, {"HEX", "CHORD", "LIVE KEYS", "SWING"}};
+        char *p = put_u(put(s, "KNOB "), mix_knob);
+        p = put(p, "  "); p = put(p, LONG[mix_bank][mix_knob - 1u]); p = put(p, "  ");
+        put_u(p, mix_get(mix_bank, mix_knob - 1u));
+        cv_text((240 - text_w(&FONT_S, s)) / 2, 134, &FONT_S, s, C_ACC);
+    } else {
+        const char *h = mix_bank ? "SEL: BACK TO THE DRUMS" : "SEL: HEX CHORD LIVE SWING";
+        cv_text((240 - text_w(&FONT_S, h)) / 2, 134, &FONT_S, h, C_FAINT);
+    }
+}
+static void draw_mix(void)                        /* 152 rows, in two halves (the canvas holds 96) */
+{
+    cv_begin(240, 76, C_BG); cv_oy = 0; draw_mix_body(); cv_blit(0, 84);
+    cv_begin(240, 76, C_BG); cv_oy = -76; draw_mix_body(); cv_oy = 0; cv_blit(0, 160);
 }
 
 /* ---- MIDI in: from the main loop, and from app_idle while the screen draws (idle_ok) */
@@ -811,7 +860,8 @@ static void app_main(void)
             else if (page < NSOUNDPG) page = (uint32_t)clampi((int32_t)page + e, 0, NSOUNDPG - 1);
         }
         if ((e = fm1_enc_take(ENC_PRESETS)) != 0) {
-            if (page == PG_GROOVE) {
+            if (page == PG_GROOVE && g_track >= M_HEX) { track_preset(g_track - M_HEX, e); g_dirty = 1; }
+            else if (page == PG_GROOVE) {
                 fs_groove_kit((uint32_t)(((int32_t)fs_g.kit + e) % (int32_t)G_NKIT + (int32_t)G_NKIT));
                 say("KIT  ", FS_KIT[fs_g.kit].name);
                 g_dirty = 1;
@@ -831,6 +881,7 @@ static void app_main(void)
                 continue;
             }
             if (page == PG_MIX) {
+                mix_knob = k + 1u; mix_knob_t = fm1_ms;
                 if (mix_bank == 0u) fs_g.prm[k][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[k][G_VOL] + e * 2, 0, 127);
                 else if (k < 2u) fs_g.prm[M_HEX + k][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[M_HEX + k][G_VOL] + e * 2, 0, 127);
                 else if (k == 2u) { set.live = (uint8_t)clampi((int32_t)set.live + e * 2, 0, 127); chg = 1; }
@@ -922,7 +973,7 @@ static void app_main(void)
         }
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
         {
-            uint32_t ns = set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | g_track << 27 | fs_g.kit << 7 | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
+            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.pad[0] << 13 ^ (uint32_t)fs_g.pad[1] << 20 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }
         info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13;
@@ -946,7 +997,8 @@ static void app_main(void)
             sig = fx_on | fx_focus << 12 | fx_latch << 16 | (uint32_t)fx_x[fx_focus] << 17 | (uint32_t)fx_y[fx_focus] << 24;
             if (page_drawn != PG_FX || sig != page_sig) { page_drawn = PG_FX; page_sig = sig; draw_fx(); }
         } else if (page == PG_MIX) {
-            sig = mix_bank | (uint32_t)set.live << 1 | (uint32_t)fs_g.swing << 8;
+            if (mix_knob && fm1_ms - mix_knob_t > 2000u) mix_knob = 0;   /* (the label fades after 2 s) */
+            sig = mix_bank | (uint32_t)set.live << 1 | (uint32_t)fs_g.swing << 8 | mix_knob << 16;
             for (k = 0; k < G_NT; k++) sig = sig * 31u + fs_g.prm[k][G_VOL];
             if (page_drawn != PG_MIX || sig != page_sig) { page_drawn = PG_MIX; page_sig = sig; draw_mix(); }
         } else {
@@ -962,7 +1014,7 @@ static void app_main(void)
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
             if (dirty) { set_check(); settings_save(&set, sizeof set); dirty = 0; }
-            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); blob_save(2, fs_lk, sizeof fs_lk); gdirty = 0; }
+            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); gdirty = 0; }
             if (udirty) { blob_save(1, &user, sizeof user); udirty = 0; }
         }
     }
