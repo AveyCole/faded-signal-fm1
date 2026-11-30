@@ -58,6 +58,30 @@ static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4
 #define G_NLK 6u                                /* PITCH DECAY COLOR SHAPE VOL PAN */
 #define FS_LK_MAGIC 0x4B4C5346u                 /* "FSLK": blob 2 is the locks only with it (not another firmware's data) */
 static struct { uint32_t magic; uint8_t lk[G_NT][G_NS][G_NLK]; } fs_lkf;
+/* (v2.5) each step's CHANCE, VELO, NUDGE and RATCH: blob 5, apart, so the saves above keep their sizes.
+ *   cha  0 always; 1..9 10..90 %; 10..15 the loop's 1:2 2:2 1:4 2:4 3:4 4:4 (plays on that pass of the pattern)
+ *   vel  0 full; 1..127 the hit's level ((v / 127)^2)
+ *   nud  -11..11: 24ths of the lane's step, early or late
+ *   rat  0, 1 one hit; 2..4 that many, even across the step */
+#define FS_ST_MAGIC 0x54535346u                 /* "FSST" */
+#define G_NCHA 16u
+static struct { uint32_t magic; int8_t nud[G_NT][G_NS]; uint8_t cha[G_NT][G_NS], vel[G_NT][G_NS], rat[G_NT][G_NS]; } fs_stx;
+static void fs_stx_clear(void)
+{
+    uint8_t *b = (uint8_t *)&fs_stx; uint32_t i;
+    for (i = 0; i < sizeof fs_stx; i++) b[i] = 0;
+    fs_stx.magic = FS_ST_MAGIC;
+}
+static void fs_stx_check(void)
+{
+    uint32_t t, s;
+    for (t = 0; t < G_NT; t++) for (s = 0; s < G_NS; s++) {
+        if (fs_stx.nud[t][s] < -11 || fs_stx.nud[t][s] > 11) fs_stx.nud[t][s] = 0;
+        if (fs_stx.cha[t][s] >= G_NCHA) fs_stx.cha[t][s] = 0;
+        if (fs_stx.vel[t][s] > 127u) fs_stx.vel[t][s] = 0;
+        if (fs_stx.rat[t][s] > 4u) fs_stx.rat[t][s] = 0;
+    }
+}
 #define fs_lk fs_lkf.lk
 static uint32_t g_locked(uint32_t t, uint32_t s)
 {
@@ -65,7 +89,12 @@ static uint32_t g_locked(uint32_t t, uint32_t s)
     for (k = 0; k < G_NLK; k++) if (fs_lk[t][s][k]) return 1;
     return 0;
 }
-static void g_unlock(uint32_t t, uint32_t s) { uint32_t k; for (k = 0; k < G_NLK; k++) fs_lk[t][s][k] = 0; }
+static void g_unlock(uint32_t t, uint32_t s)
+{
+    uint32_t k;
+    for (k = 0; k < G_NLK; k++) fs_lk[t][s][k] = 0;
+    fs_stx.nud[t][s] = 0; fs_stx.cha[t][s] = fs_stx.vel[t][s] = fs_stx.rat[t][s] = 0;   /* (and its step settings) */
+}
 static void g_params(uint32_t t, uint32_t s, uint8_t *p)   /* the track's six, with the step's locks */
 {
     uint32_t k;
@@ -240,16 +269,19 @@ static uint32_t g_hex_slot, g_chord_slot;
 #define G_FM_ID 0x300u                          /* the FM lane's 32 */
 static uint32_t g_fm_slot;
 #define G_CHORD_ID 0x200u                       /* 8 chords x 8 */
+static int32_t g_xvel = ONE;                   /* the hit being fired: its level (VELO, Q16) and how many share its step (RATCH) */
+static uint32_t g_xdiv = 1;
 static void g_trigger_synth(uint32_t t, uint32_t s)
 {
     uint8_t p[G_NPARAM];
     g_params(t, s, p);
     int32_t vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;               /* (vol / 127)^2, Q16 */
-    int32_t amp = mul16(vol, 65011);                                 /* x 1.6 x the 3DS app's master (100 / 127)^2 */
+    int32_t amp = mul16(mul16(vol, 65011), g_xvel);                  /* x 1.6 x the 3DS app's master (100 / 127)^2, x VELO */
     int32_t pan = ((int32_t)p[G_PAN] * 2 - 127) * 413;               /* +-0.8 */
     int32_t bright = ((int32_t)p[G_COLOR] - 64) * 96;                /* +-2 octaves, Q8 semitones */
     uint32_t rel = pitch_q16(((int32_t)p[G_DECAY] - 64) * 1536);     /* 4^((decay - 64) / 64) */
     int32_t gate = (int32_t)(fs_step_len(t, s) * fs_step_samples() * g_div(t) / 2u) - 176, note = fs_step_note(t, s);   /* (a lane's steps: its speed's) */
+    if (g_xdiv > 1u) gate /= (int32_t)g_xdiv;   /* (a ratchet: each hit its share of the step) */
     if (gate < 441) gate = 441;
     if (t != M_CHORD) {                         /* HEX and FM: a note (bank 1 HEX's sound, 3 FM's) */
         uint32_t atk = pitch_q16(((int32_t)p[G_SHAPE] - 64) * 1536), *slot = t == M_FM ? &g_fm_slot : &g_hex_slot;
@@ -303,7 +335,7 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
     uint32_t dec, i;
     g_params(t, st, p);                          /* the track's, with the step's locks: before anything reads p */
     drift = ONE + mul16(fs_noise(), kit->det);
-    vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;
+    vol = mul16((int32_t)(p[G_VOL] * p[G_VOL]) * 4, g_xvel);   /* (x VELO) */
     c = p[G_COLOR] * 516; s = p[G_SHAPE] * 516;  /* 0..1, Q16 */
     dec = FS_DECAY_SAMP[p[G_DECAY]];
     v->on = 0;                                 /* (the ISR is the only reader: no race, but be tidy) */
@@ -398,6 +430,55 @@ static void g_release_all(void)
     for (k = 0; k < 32u; k++) { fs_seq_release((uint16_t)(G_HEX_ID + k)); fs_seq_release((uint16_t)(G_FM_ID + k)); }
     for (k = 0; k < 64u; k++) fs_seq_release((uint16_t)(G_CHORD_ID + k));
 }
+/* the hits waiting their time (NUDGE, RATCH): per lane, samples to go */
+#define G_NPQ 8u
+static struct { int32_t w; uint8_t st, r; } g_pq[G_NT][G_NPQ];
+static uint8_t g_pqn[G_NT];
+static uint32_t g_pend;
+static void g_push(uint32_t t, uint32_t st, int32_t w, uint32_t r)
+{
+    if (g_pqn[t] >= G_NPQ) return;
+    g_pq[t][g_pqn[t]].w = w; g_pq[t][g_pqn[t]].st = (uint8_t)st; g_pq[t][g_pqn[t]].r = (uint8_t)r;
+    g_pqn[t]++; g_pend = 1;
+}
+static int g_chance(uint32_t t, uint32_t st, uint32_t loop)
+{
+    static const uint8_t CN[6][2] = {{0, 2}, {1, 2}, {0, 4}, {1, 4}, {2, 4}, {3, 4}};
+    uint32_t c = fs_stx.cha[t][st];
+    if (!c) return 1;
+    if (c < 10u) return fs_xr() % 10u < c;
+    return loop % CN[c - 10u][1] == CN[c - 10u][0];
+}
+static void g_sched(uint32_t t, uint32_t st, uint32_t loop, int32_t at, int32_t L)   /* a step's hits, from now */
+{
+    uint32_t r, k;
+    if (!g_on(t, st) || (fs_g.mute >> t & 1u) || !g_chance(t, st, loop)) return;
+    r = fs_stx.rat[t][st] < 2u ? 1u : fs_stx.rat[t][st];
+    for (k = 0; k < r; k++) g_push(t, st, at + (int32_t)k * L / (int32_t)r, r);
+}
+#ifdef DINGHY_HOST
+static uint32_t g_hs, g_fire_n, g_fire_at[256], g_fire_t[256];   /* (the host's tests: when each hit fired) */
+#endif
+static void g_fire(uint32_t t, uint32_t st, uint32_t r)
+{
+#ifdef DINGHY_HOST
+    if (g_fire_n < 256u) { g_fire_at[g_fire_n] = g_hs; g_fire_t[g_fire_n++] = t; }
+#endif
+    uint32_t v = fs_stx.vel[t][st];
+    g_xvel = v ? (int32_t)(v * v) * 4 : ONE;
+    g_xdiv = r;
+    if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t, st);
+    g_xvel = ONE; g_xdiv = 1;
+}
+/* MIDI clock out: 24 a quarter on the straight grid (swing moves the steps, not the clock), START / STOP */
+#ifdef DINGHY_HOST
+static uint32_t g_rt_n[3];                      /* (the host: F8, FA, FC counted) */
+#define G_RT(b) (g_rt_n[(b) == 0xF8u ? 0 : (b) == 0xFAu ? 1 : 2]++)
+#else
+#define G_RT(b) midi_out_event(0xFu | (uint32_t)(b) << 8)
+#endif
+static int32_t g_clk_left, g_clk_int;
+static uint32_t g_clk_n;
 static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
 {
     const uint32_t kn = fs_g.kit % G_NKIT;
@@ -405,8 +486,10 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
     const int32_t lp = FS_KIT_LP[kn];
     const uint32_t sh = kit->bits < 16u ? 17u - kit->bits : 0u;   /* the crush: bits off a Q16 sample */
     uint32_t play = fs_play, i, t;
-    if (play && !g_prev_play) { fs_gstep = -1; fs_gq = -1; g_left = 0; for (t = 0; t < G_NT; t++) { fs_skip[t] = -1; fs_tstep[t] = -1; } }
-    if (!play && g_prev_play) { g_release_all(); fs_gstep = -1; fs_gq = -1; for (t = 0; t < G_NT; t++) fs_tstep[t] = -1; }
+    if (play && !g_prev_play) { fs_gstep = -1; fs_gq = -1; g_left = 0; g_clk_n = 0; G_RT(0xFAu);
+        for (t = 0; t < G_NT; t++) { fs_skip[t] = -1; fs_tstep[t] = -1; g_pqn[t] = 0; } }
+    if (!play && g_prev_play) { g_release_all(); fs_gstep = -1; fs_gq = -1; g_clk_n = 0; G_RT(0xFCu);
+        for (t = 0; t < G_NT; t++) { fs_tstep[t] = -1; g_pqn[t] = 0; } }
     g_prev_play = play;
     for (i = 0; i < n; i++) {
         int32_t l = 0, r = 0;
@@ -415,19 +498,48 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
             if (g_left <= 0) {                  /* a 32nd: the lanes whose step it is */
                 uint32_t q = (uint32_t)(fs_gq + 1), len = g_len();
                 for (t = 0; t < G_NT; t++) {
-                    uint32_t d = g_div(t), st;
+                    uint32_t d = g_div(t), st, nx, loop, first;
+                    int32_t L, nd;
                     if (q % d) continue;
                     st = (q / d) % len;
+                    loop = (q / d) / len;
+                    first = fs_tstep[t] < 0;
                     fs_tstep[t] = (int32_t)st;
-                    if (fs_skip[t] == (int8_t)st) { fs_skip[t] = -1; continue; }
-                    if (g_on(t, st) && !(fs_g.mute >> t & 1u)) {
-                        if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t, st);
-                    }
+                    L = (int32_t)(d * fs_step_samples() / 2u);   /* the lane's step, in samples */
+                    nd = fs_stx.nud[t][st];
+                    if (fs_skip[t] == (int8_t)st) fs_skip[t] = -1;
+                    else if (nd >= 0 || first) g_sched(t, st, loop, nd > 0 ? nd * L / 24 : 0, L);   /* (early ones: below, a step ahead) */
+                    nx = (st + 1u) % len;
+                    nd = fs_stx.nud[t][nx];
+                    if (nd < 0) g_sched(t, nx, nx ? loop : loop + 1u, L + nd * L / 24, L);
+                }
+                if (!(q & 1u)) {                /* a 16th on the grid: the clock's tick, five more to come */
+                    G_RT(0xF8u);
+                    g_clk_int = (int32_t)(169344000u / (fs_bpm < 40u ? 40u : fs_bpm) / 6u);
+                    g_clk_left = g_clk_int; g_clk_n = 5;
                 }
                 g_left += g_steplen8(q >> 1) / 2;   /* (swing: on the 16ths) */
                 if (!(q & 1u)) fs_gstep = (int32_t)((q >> 1) % len);   /* the 1X step */
                 fs_gq = (int32_t)q;
             }
+            if (g_pend) {                       /* the hits whose time has come */
+                g_pend = 0;
+                for (t = 0; t < G_NT; t++) {
+                    uint32_t k;
+                    for (k = 0; k < g_pqn[t];) {
+                        if (--g_pq[t][k].w < 0) {
+                            uint32_t st = g_pq[t][k].st, r = g_pq[t][k].r;
+                            g_pq[t][k] = g_pq[t][--g_pqn[t]];
+                            g_fire(t, st, r);
+                        } else k++;
+                    }
+                    if (g_pqn[t]) g_pend = 1;
+                }
+            }
+#ifdef DINGHY_HOST
+            g_hs++;
+#endif
+            if (g_clk_n) { g_clk_left -= 256; if (g_clk_left <= 0) { G_RT(0xF8u); g_clk_n--; g_clk_left += g_clk_int; } }
         }
         for (t = 0; t < 4u; t++)
             if (g_dv[t].on) { int32_t s = g_tick(&g_dv[t]); l += mul16(s, g_dv[t].gl); r += mul16(s, g_dv[t].gr); }
