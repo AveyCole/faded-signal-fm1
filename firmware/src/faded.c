@@ -55,12 +55,18 @@ static void app_audio(int32_t *out, uint32_t n)
 #ifndef DINGHY_HOST
     us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
     render_pct = (render_pct * 7u + us * 100u / (n * 1000u / 44u)) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
+    /* the governor: fewer voices may start while the render nears the block's time, more again once it's light */
+    if (render_pct > 85u && fs_vmax > FS_NV_MIN) fs_vmax--;
+    else if (render_pct < 70u && fs_vmax < (cpu1_ok ? FS_NV : 10u)) fs_vmax++;
+    else if (!cpu1_ok && fs_vmax > 10u) fs_vmax = 10u;
 #endif
 }
 
 #include "kit_mirror.h"                         /* FM-1 Mirror: the screen on a computer */
 #define BACKUP_STOP() fs_all_off()
-#include "kit_backup.h"                         /* the backup page: settings, blobs, slots to a file and back */
+static uint32_t names_ext(const uint8_t *p, uint32_t n, uint8_t *o, uint32_t w);   /* (v2.8) NAMES / RENAME, below */
+#define BACKUP_EXT names_ext
+#include "kit_backup.h"                        /* the backup page: settings, blobs, slots to a file and back */
 
 /* ---- the music (the 3DS app's presets and scales) */
 typedef struct { const char *name; uint8_t p[P_NPARAM]; uint8_t bpm, eng; } preset_t;   /* eng: 1 FM */
@@ -91,39 +97,6 @@ static const preset_t PRESET[] = {
     {"FM BASS",       {11, 15, 70, 30, 85, 0, 25, 20, 40, 20, 70, 20, 50, 35}, 92, 1},
     {"FM TINE ORGAN",    {32, 50, 100, 5, 30, 5, 40, 75, 50, 55, 45, 110, 115, 60}, 84, 1},
     {"FM MUSIC BOX", {101, 30, 115, 0, 60, 0, 70, 90, 70, 75, 0, 60, 0, 55}, 78, 1},
-    /* after Legowelt's "magic DX7" cart, reduced to two operators by tools/dx7_to_fs.py (its main pair's ratio and
-     * depth, its carrier's envelope), then by ear */
-    {"FM EINSTOF PIANO", {16, 62, 118, 4, 109, 20, 100, 45, 40, 60, 0, 70, 0, 111}, 84, 1},
-    {"FM DELICHO", {16, 56, 118, 4, 105, 5, 95, 45, 40, 60, 0, 70, 41, 84}, 84, 1},
-    {"FM OVERCAST", {5, 50, 118, 4, 105, 40, 91, 45, 40, 60, 0, 70, 127, 95}, 84, 1},
-    {"FM RAINY HILLS", {37, 104, 118, 4, 68, 84, 82, 45, 40, 60, 0, 70, 106, 10}, 84, 1},
-    {"FM SYNTHOTAPE", {16, 68, 118, 4, 93, 90, 84, 45, 40, 60, 0, 70, 126, 41}, 84, 1},
-    {"FM SPACE PROPHET", {16, 74, 118, 4, 111, 72, 97, 45, 40, 60, 0, 70, 110, 99}, 84, 1},
-    {"FM LOW CAR POP", {16, 116, 118, 4, 115, 68, 82, 45, 40, 60, 0, 70, 108, 101}, 84, 1},
-    {"FM VELO BLEEP", {5, 20, 118, 4, 117, 20, 91, 45, 40, 60, 0, 70, 0, 127}, 84, 1},
-    {"FM DIM PACIFIC", {5, 20, 118, 4, 107, 9, 76, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM SEQUENCE ME", {5, 20, 118, 4, 91, 29, 78, 45, 40, 60, 0, 70, 54, 50}, 84, 1},
-    {"FM FELINE SAW", {5, 80, 118, 4, 122, 0, 72, 45, 40, 60, 0, 70, 127, 61}, 84, 1},
-    {"FM SWISSYNTH", {16, 44, 118, 4, 113, 0, 65, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM TOORO PULSE", {37, 80, 118, 4, 101, 0, 72, 45, 40, 60, 0, 70, 127, 61}, 84, 1},
-    {"FM INNSMOUTH", {16, 20, 118, 4, 109, 81, 76, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM PWM FUZZY", {5, 56, 118, 4, 119, 0, 73, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM SHARPIE BLOW", {16, 20, 118, 4, 109, 0, 83, 45, 40, 60, 0, 70, 127, 59}, 84, 1},
-    {"FM ROBOTIC SEQ", {5, 127, 118, 4, 127, 0, 88, 45, 40, 60, 0, 70, 0, 60}, 84, 1},
-    {"FM SPLIT STRANGE", {16, 20, 118, 4, 0, 82, 84, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM HAGEDISK", {27, 62, 118, 4, 127, 93, 72, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM HEIMWAVE", {16, 20, 118, 4, 124, 0, 99, 45, 40, 60, 0, 70, 0, 127}, 84, 1},
-    {"FM WAVES PLY", {16, 20, 118, 4, 127, 28, 88, 45, 40, 60, 0, 70, 68, 51}, 84, 1},
-    {"FM POLDER MOOD", {16, 20, 118, 4, 28, 78, 68, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM AGUIRIO", {5, 20, 118, 4, 30, 61, 84, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM FERNLAND", {5, 20, 118, 4, 28, 79, 72, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM PINK COOKIE", {16, 80, 118, 4, 127, 0, 72, 45, 40, 60, 0, 70, 127, 61}, 84, 1},
-    {"FM OBIE SPLASH", {16, 56, 118, 4, 73, 54, 76, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM SID PWM", {5, 56, 118, 4, 113, 91, 95, 45, 40, 60, 0, 70, 0, 127}, 84, 1},
-    {"FM GARUDA DREAM", {5, 20, 118, 4, 51, 28, 79, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM VILLAGE ORGAN", {16, 104, 118, 4, 4, 61, 69, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM NOSTRO SPLIT", {5, 86, 118, 4, 126, 0, 82, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
-    {"FM VECTOR FRONT", {37, 104, 118, 4, 109, 82, 86, 45, 40, 60, 0, 70, 0, 127}, 84, 1},
     /* more of the FM engine's own (two operators: the classic two-op sounds) */
     /*                 ratio det cut reso fm att rel wob age spc sub chor sus dec */
     {"FM MARIMBA",    {80, 15, 110, 0, 60, 0, 40, 30, 30, 50, 10, 40, 0, 30}, 90, 1},
@@ -239,9 +212,33 @@ static uint32_t next_preset(uint32_t i, int32_t e)   /* the factory's, then the 
 }
 static char *put(char *p, const char *a);
 static char *put_u(char *p, uint32_t v);
+/* (v2.8) names for the user's sounds and the songs, given on the flasher's names page (backup protocol 5 / 6). Blob 1,
+ * after the sounds: a blob 1 of v2.7's size still loads (no names: USER n, SONG n) */
+#define NAME_N 12u
+static char uname[NUSER][NAME_N], sname[8][NAME_N];
+static char *put_named(char *s, const char *nm, const char *dflt, uint32_t n)
+{
+    uint32_t k;
+    if (!nm[0]) return put_u(put(s, dflt), n);
+    for (k = 0; k < NAME_N && nm[k]; k++) *s++ = nm[k];
+    *s = 0;
+    return s;
+}
+static void names_clean(void)                    /* printable, upper case, 0-padded */
+{
+    uint32_t i, k, z;
+    for (i = 0; i < NUSER + 8u; i++) {
+        char *nm = i < NUSER ? uname[i] : sname[i - NUSER];
+        for (k = 0, z = 0; k < NAME_N; k++) {
+            char c = nm[k];
+            if (z || c < ' ' || c > '~') { z = 1; nm[k] = 0; continue; }
+            if (c >= 'a' && c <= 'z') nm[k] = (char)(c - 32);
+        }
+    }
+}
 static char *preset_name(char *s, uint32_t i)
 {
-    if (is_user(i)) put_u(put(s, "USER "), i - NPRESET + 1u); else put(s, PRESET[i % NPRESET].name);
+    if (is_user(i)) put_named(s, uname[i - NPRESET], "USER ", i - NPRESET + 1u); else put(s, PRESET[i % NPRESET].name);
     return s;
 }
 /* GROOVE, HEX or CHORD selected: PRESETS gives the track a sound of its own (fs_g.preset[h]: the preset + 1) */
@@ -281,19 +278,61 @@ static void eng_stamp(void)                      /* (before each save of blob 4)
 }
 /* at power-on, after the loads: the saved preset found again if the factory list moved under it (by its name), else
  * the one its place now holds is loaded, so the name shown and the sound agree */
+/* (v2.8) the FM engine's two-operator reductions of Legowelt's cart, gone: the DX patches play them as they are. v2.7's
+ * list had them at 22..52 of 95; a saved one is found again as its DX twin (the first six letters, spaces aside) */
+#define N_GONE 31u
+static const char *const FM_GONE[N_GONE] = {
+    "FM EINSTOF PIANO", "FM DELICHO", "FM OVERCAST", "FM RAINY HILLS", "FM SYNTHOTAPE", "FM SPACE PROPHET",
+    "FM LOW CAR POP", "FM VELO BLEEP", "FM DIM PACIFIC", "FM SEQUENCE ME", "FM FELINE SAW", "FM SWISSYNTH",
+    "FM TOORO PULSE", "FM INNSMOUTH", "FM PWM FUZZY", "FM SHARPIE BLOW", "FM ROBOTIC SEQ", "FM SPLIT STRANGE",
+    "FM HAGEDISK", "FM HEIMWAVE", "FM WAVES PLY", "FM POLDER MOOD", "FM AGUIRIO", "FM FERNLAND", "FM PINK COOKIE",
+    "FM OBIE SPLASH", "FM SID PWM", "FM GARUDA DREAM", "FM VILLAGE ORGAN", "FM NOSTRO SPLIT", "FM VECTOR FRONT"};
+#define V27_NPRESET 95u
+#define V27_GONE_AT 22u
+static int six_key(const char *s, char *k)       /* after "FM " / "DX ": the first six letters, spaces aside */
+{
+    int n = 0;
+    s += 3;
+    while (*s && n < 6) { if (*s != ' ') k[n++] = *s; s++; }
+    k[n] = 0;
+    return n;
+}
+static int dx_twin(const char *fm)               /* the DX preset a gone FM one came from, -1 none */
+{
+    char a[8], b[8];
+    uint32_t i;
+    six_key(fm, a);
+    for (i = 0; i < NPRESET; i++)
+        if (PRESET[i].eng == 2u) { int k = 0; six_key(PRESET[i].name, b); while (a[k] && a[k] == b[k]) k++; if (a[k] == b[k]) return (int)i; }
+    return -1;
+}
+static uint32_t v27_index(uint32_t i)            /* v2.7's factory index -> this list's (a gone one: its DX twin) */
+{
+    if (i < V27_GONE_AT) return i;
+    if (i < V27_GONE_AT + N_GONE) { int t = dx_twin(FM_GONE[i - V27_GONE_AT]); return t < 0 ? 0u : (uint32_t)t; }
+    return i - N_GONE;
+}
+static void lane_remap(uint8_t *q, uint32_t on)  /* a synth lane's preset + 1, saved with a list of on presets */
+{
+    if (*q > on && *q <= on + NUSER) *q = (uint8_t)(*q - on + NPRESET);   /* a user slot */
+    else if (*q && on == V27_NPRESET) *q = (uint8_t)(v27_index(*q - 1u) + 1u);
+    else if (*q) *q = 0;                         /* (the lane keeps its sound: only the name it shows) */
+}
+static void pat_remap(uint32_t on);
 static void preset_refind(void)
 {
     uint32_t h = eng.pad[0] | (uint32_t)eng.pad[1] << 8, on = eng.pad[2], i, l;
     if (on && on != NPRESET) {                   /* the list's length changed: the user's slots moved with it */
         if (set.preset >= on && set.preset < on + NUSER) set.preset = (uint8_t)(set.preset - on + NPRESET);
-        for (l = 0; l < G_NSYN; l++) {           /* (the lanes keep their sounds: only the name they show) */
-            uint32_t q = fs_g.preset[l];
-            if (q > on && q <= on + NUSER) fs_g.preset[l] = (uint8_t)(q - on + NPRESET);
-            else if (q) fs_g.preset[l] = 0;
+        for (l = 0; l < G_NSYN; l++) {
+            lane_remap(&fs_g.preset[l], on);
         }
+        pat_remap(on);                           /* (the other patterns' lanes too) */
     }
     if (is_user(set.preset) || (h && name_hash(PRESET[set.preset].name) == h)) return;
     if (h) for (i = 0; i < NPRESET; i++) if (name_hash(PRESET[i].name) == h) { set.preset = (uint8_t)i; return; }
+    if (h) for (i = 0; i < N_GONE; i++)             /* a gone FM one: its DX twin, the sound kept as it was */
+        if (name_hash(FM_GONE[i]) == h) { int t = dx_twin(FM_GONE[i]); if (t >= 0) { set.preset = (uint8_t)t; load_preset(set.preset); return; } }
     load_preset(set.preset);
 }
 static void set_check(void)
@@ -318,6 +357,7 @@ static pat_t pat[NPAT];
 static volatile uint8_t pat_cur, pat_used = 1u, pat_chain, pat_rep = 1u, pat_loops, pat_lock, pat_moved;
 static volatile int8_t pat_next = -1;
 static uint8_t pat_dirty;
+static void pat_remap(uint32_t on) { uint32_t p, l; for (p = 0; p < NPAT; p++) for (l = 0; l < G_NSYN; l++) lane_remap(&pat[p].g.preset[l], on); }
 static void pat_store(uint32_t i)
 {
     pat[i].g = fs_g;
@@ -470,7 +510,15 @@ static void fs_midi_thru(int src, uint8_t st, uint8_t d1, uint8_t d2)   /* THRU:
 static void set_load(void)
 {
     g_uk_check();                               /* the user's sample kit, if one is in the flash */
-    if (blob_load(1, &user, sizeof user) || user.ver != USER_VER) { user.ver = USER_VER; user.used = 0; }
+    {   /* blob 1: the user's sounds, (v2.8) then their names and the songs' */
+        static uint8_t b1[sizeof user + sizeof uname + sizeof sname];
+        memset(uname, 0, sizeof uname); memset(sname, 0, sizeof sname);
+        if (!blob_load(1, b1, sizeof b1)) {
+            memcpy(&user, b1, sizeof user); memcpy(uname, b1 + sizeof user, sizeof uname); memcpy(sname, b1 + sizeof user + sizeof uname, sizeof sname);
+        } else if (blob_load(1, &user, sizeof user)) user.ver = 0;
+        names_clean();
+    }
+    if (user.ver != USER_VER) { user.ver = USER_VER; user.used = 0; }
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
         set.ver = SET_VER; set.scale = 0; set.root = 2; set.oct = 3; set.mode = 0; set.ch = 0; set.bpm = 88;
         set.live = 100; set.arp = 0;
@@ -517,7 +565,7 @@ static void set_load(void)
     }
     if (!(fs_g.snd_ok >> 2 & 1u)) {              /* the FM lane, never given a sound: EINSTOF PIANO */
         uint32_t i;
-        for (i = 0; i < NPRESET; i++) if (PRESET[i].name[3] == 'E' && PRESET[i].name[4] == 'I') { lane_sound(2, i); break; }   /* (FM EI...) */
+        for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == 1u) { lane_sound(2, i); break; }   /* (the first FM one: FM BELLS) */
     }
     { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }
     if (blob_load(5, &fs_stx, sizeof fs_stx) || fs_stx.magic != FS_ST_MAGIC) fs_stx_clear();   /* the step settings: blob 5 */
@@ -646,7 +694,7 @@ static void draw_name(uint32_t page)
 {
     char s[40];
     const char *n = is_user(set.preset) ? s : PRESET[set.preset].name;
-    if (is_user(set.preset)) put_u(put(s, "USER "), set.preset - NPRESET + 1u);
+    if (is_user(set.preset)) put_named(s, uname[set.preset - NPRESET], "USER ", set.preset - NPRESET + 1u);
     if (toast_t) n = toast;
     else if (page == PG_GROOVE && g_track >= M_HEX) {   /* HEX / CHORD: the sound the track plays */
         uint32_t h = g_track - M_HEX;
@@ -1254,6 +1302,39 @@ static int sr_src(void)
     preset_refind();
     return 0;
 }
+static volatile uint8_t names_dirty;
+static void user_blob_save(void)                 /* blob 1: the sounds, then the names */
+{
+    static uint8_t b1[sizeof user + sizeof uname + sizeof sname];
+    memcpy(b1, &user, sizeof user); memcpy(b1 + sizeof user, uname, sizeof uname); memcpy(b1 + sizeof user + sizeof uname, sname, sizeof sname);
+    blob_save(1, b1, sizeof b1);
+}
+/* the backup protocol's (v2.8) 5 NAMES -> 5, 8 songs then NUSER sounds: used (0/1), 12 name bytes (0-padded);
+ * 6 RENAME kind (0 song, 1 sound) index name(..12) -> 6, kind, index, rc (0 ok, 1 no such). Saved with blob 1 */
+static uint32_t names_ext(const uint8_t *p, uint32_t n, uint8_t *o, uint32_t w)
+{
+    uint32_t i, k;
+    if (p[3] == 5u) {
+        if (n != 4u) return 0;
+        for (i = 0; i < NSONG + NUSER; i++) {
+            const char *nm = i < NSONG ? sname[i] : uname[i - NSONG];
+            o[w++] = (uint8_t)(i < NSONG ? song_used >> i & 1u : user.used >> (i - NSONG) & 1u);
+            for (k = 0; k < NAME_N; k++) o[w++] = (uint8_t)nm[k] & 0x7Fu;
+        }
+        return w;
+    }
+    if (n < 6u || n > 6u + 32u) return 0;                 /* (a longer name: cut to 12) */
+    o[w++] = p[4]; o[w++] = p[5];
+    if (p[4] > 1u || p[5] >= (p[4] ? NUSER : NSONG)) { o[w++] = 1; return w; }
+    {
+        char *nm = p[4] ? uname[p[5]] : sname[p[5]];
+        for (k = 0; k < NAME_N; k++) nm[k] = k < n - 6u ? (char)p[6 + k] : 0;
+        names_clean();
+    }
+    names_dirty = 1;
+    o[w++] = 0;
+    return w;
+}
 static void draw_songs(void)
 {
     uint32_t i;
@@ -1262,7 +1343,7 @@ static void draw_songs(void)
         uint32_t f = i == song_sel, u = song_used >> i & 1u;
         const char *v = u ? "SAVED" : "EMPTY";
         cv_begin(240, 16, f ? C_BAR : C_BG);
-        put_u(put(s, "SONG "), i + 1u);
+        put_named(s, sname[i], "SONG ", i + 1u);
         cv_text(10, 0, &FONT_S, s, f ? C_ACC : u ? C_CREAM : C_FAINT);
         cv_text(230 - (int32_t)text_w(&FONT_S, v), 0, &FONT_S, v, u ? C_TEAL : C_FAINT);
         cv_blit(0, 82u + i * 16u);
@@ -1358,7 +1439,7 @@ static void app_main(void)
         b = fm1_input_edges(&rel);               /* buttons pressed since the last call */
         if (page == PG_SONG) {                   /* SONGS: SAVE stores, SEL loads, GLO (or HOME) back */
             char s[16];
-            put_u(put(s, "SONG "), song_sel + 1u);
+            put_named(s, sname[song_sel], "SONG ", song_sel + 1u);
             if (b & (1u << BTN_SAVE)) {
                 if (fs_play) say("STOP TO SAVE", "");
                 else if (song_save(song_sel)) say("SAVE FAILED", "");
@@ -1661,7 +1742,7 @@ static void app_main(void)
             if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); blob_save(4, &eng, sizeof eng); dirty = 0; }
             if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); { static uint8_t b3[sizeof fs_lane + sizeof fs_midi]; memcpy(b3, &fs_lane, sizeof fs_lane); memcpy(b3 + sizeof fs_lane, &fs_midi, sizeof fs_midi); blob_save(3, b3, sizeof b3); } fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0;
                 if (pat_dirty) { pat_dirty = 0; if (pat_bank_save()) say("PATTERNS TOO FULL", ""); } }
-            if (udirty) { blob_save(1, &user, sizeof user); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; }
+            if (udirty || names_dirty) { user_blob_save(); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; names_dirty = 0; }
         }
     }
 }

@@ -49,19 +49,26 @@ ul { margin: 4px 0; padding-left: 18px; }
 <body>
 <div id="wrap">
 <div id="banner"><h1>user drum kit</h1><div class="sub">your own four sounds &nbsp;::&nbsp; for faded signal 2.6+</div></div>
-<div id="nav"><a href="./">install</a> <a href="manual.html">manual</a> <a href="https://github.com/AveyCole/faded-signal-fm1">source</a></div>
+<div id="nav"><a href="./">install</a> <a href="names.html">names</a> <a href="manual.html">manual</a> <a href="https://github.com/AveyCole/faded-signal-fm1">source</a></div>
 
 <div class="entry"><div class="date">step one ~ pick your sounds</div><div class="body">
   <h2>four sounds, one kit</h2>
   Pick a sound for each drum track. WAV, MP3, OGG or anything your browser plays. They get turned into 22 kHz mono, trimmed of
   silence, and brought up to full level. All four share about <b>3.7 seconds</b>; if they run over, the longest get shortened.
   <div class="pads" id="pads"></div>
-  <div class="row"><span>kit name</span><input type="text" id="name" maxlength="12" value="MY KIT" aria-label="Kit name"></div>
   <div id="cap" title="space used"><div></div></div>
   <div class="row" style="font-size:10px;color:#6d6a58" id="capText">nothing picked yet</div>
 </div></div>
 
-<div class="entry"><div class="date">step two ~ send it to the fm-1</div><div class="body">
+<div class="entry"><div class="date">step two ~ name your kit</div><div class="body">
+  <h2>what the fm-1 calls it</h2>
+  <div class="row"><label for="name"><b>kit name</b></label>
+    <input type="text" id="name" maxlength="12" value="MY KIT" required aria-describedby="nameHelp" style="font-size:15px;width:190px;padding:5px 7px">
+    <span id="nameLeft" style="font-size:10px;color:#6d6a58"></span></div>
+  <div id="nameHelp" class="mood">up to 12 letters, numbers or symbols. the fm-1 shows it on GROOVE in place of USER KIT.</div>
+</div></div>
+
+<div class="entry"><div class="date">step three ~ send it to the fm-1</div><div class="body">
   Plug the FM-1 in by USB with Faded Signal running, close anything else using it (a DAW, another tab), then press send.
   Use Chrome or Edge on a computer, or Chrome on Android with an OTG adapter.
   <div class="row"><button id="send" disabled>send kit to fm-1</button><button id="remove">remove kit from fm-1</button></div>
@@ -87,6 +94,7 @@ const sounds = [null, null, null, null];                        // Float32Array 
 let actx = null;
 const $ = id => document.getElementById(id);
 const log = (s, err) => { $("log").textContent = s; $("log").className = err ? "err" : ""; };
+const kitName = () => $("name").value.toUpperCase().replace(/[^ -~]/g, "").trim().slice(0, 12);
 const bar = f => { $("bar").firstElementChild.style.width = Math.round(f * 100) + "%"; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -153,8 +161,11 @@ function refresh() {
   $("cap").classList.toggle("over", raw > CAP);
   $("capText").textContent = used ? `${(used / RATE).toFixed(2)} of ${(CAP / RATE).toFixed(2)} seconds used` +
     (raw > CAP ? " · the longest sounds were shortened to fit" : "") : "nothing picked yet";
-  $("send").disabled = !used;
-  if (used) log("ready to send");
+  const nm = kitName();
+  $("nameLeft").textContent = nm ? `${nm.length}/12 · shows as "${nm}"` : "give your kit a name";
+  $("send").disabled = !used || !nm;
+  if (used && !nm) log("name your kit (step two)", true);
+  else if (used) log(`ready to send "${nm}"`);
 }
 function play(t) {
   const s = sounds[t]; if (!s) return;
@@ -179,7 +190,7 @@ function image() {
   }
   dv.setUint32(0, 0x544B5346, true); dv.setUint16(4, 1, true); dv.setUint16(6, RATE, true);
   dv.setUint32(8, off, true);
-  const name = ($("name").value || "USER KIT").toUpperCase().replace(/[^ -~]/g, "").slice(0, 12);
+  const name = kitName() || "USER KIT";
   for (let i = 0; i < name.length; i++) img[16 + i] = name.charCodeAt(i);
   dv.setUint32(12, crc32(img.subarray(HDR)), true);
   return img;
@@ -255,7 +266,7 @@ async function writeKit(img) {
     }
     await dev.link.ask([4], 1500);                               // DONE: the FM-1 restarts and reads it
     bar(1);
-    log(img ? `sent. the FM-1 is restarting with "${($("name").value || "USER KIT").toUpperCase()}": SEQ, then PRESETS to the last kit`
+    log(img ? `sent. the FM-1 is restarting with "${kitName()}": SEQ, then PRESETS to the last kit`
             : "removed. the FM-1 is restarting without a user kit");
   } catch (e) { log(String(e.message || e), true); }
   finally { if (dev) dev.link.close(); }
@@ -272,6 +283,7 @@ $("remove").addEventListener("click", async () => {
   await writeKit(null);
   $("remove").disabled = false; refresh();
 });
+$("name").addEventListener("input", refresh);
 </script>
 </body>
 </html>

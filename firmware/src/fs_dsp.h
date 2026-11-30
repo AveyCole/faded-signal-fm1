@@ -15,7 +15,14 @@
 #pragma once
 #include "fs_tables.h"
 
-#define FS_NV 8u                                /* voices */
+#ifndef FS_NV
+#define FS_NV 16u                               /* voices (8 until v2.8: the keys and HEX / CHORD / FM ran out); half on each core */
+#endif
+#define FS_NV_MIN 8u
+#ifdef DINGHY_HOST
+static uint32_t fs_steals;
+#endif
+static volatile uint32_t fs_vmax = FS_NV;       /* how many may sound now: the load's governor (app_audio) lowers it */
 #define FS_CTL 16u                              /* frames per coefficient update */
 #define ONE 65536                               /* Q16 */
 
@@ -111,9 +118,14 @@ static uint32_t fs_note_inc(uint32_t note) { return note > 131u ? FS_INC_C9[11] 
 
 static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
 {
-    uint32_t i, best = FS_NV, old = 0xFFFFFFFFu;
+    uint32_t i, best = FS_NV, old = 0xFFFFFFFFu, n_on = 0;
     int32_t lo = 0x7FFFFFFF;
-    for (i = 0; i < FS_NV; i++) if (!fs_v[i].active) { best = i; break; }
+    for (i = 0; i < FS_NV; i++) n_on += fs_v[i].active;
+    if (n_on < fs_vmax)                         /* a free one, the two cores' halves in turn (0, 8, 1, 9 ..): the load shared */
+        for (i = 0; i < FS_NV; i++) {
+            uint32_t k = (i >> 1) + (i & 1u) * (FS_NV / 2u);
+            if (!fs_v[k].active) { best = k; break; }
+        }
     if (best == FS_NV)                          /* the quietest releasing voice */
         for (i = 0; i < FS_NV; i++) if (fs_v[i].stage == 2u && fs_v[i].env < lo) { lo = fs_v[i].env; best = i; }
     if (best == FS_NV)                          /* the oldest of the groove's: a note held on the keys is kept */
@@ -123,6 +135,9 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
     {
         fs_voice_t *v = &fs_v[best];
         int32_t pan;
+#ifdef DINGHY_HOST
+        if (v->active && v->stage != 2u) fs_steals++;   /* (the host's tests: a sounding note cut short) */
+#endif
         if (!v->active) {
             v->env = 0; v->ic1 = v->ic2 = 0;
             v->rng = fs_xr(); v->ph1 = fs_xr(); v->ph2 = fs_xr(); v->ph3 = fs_xr(); v->ph4 = v->ph1; v->ph5 = v->ph2;

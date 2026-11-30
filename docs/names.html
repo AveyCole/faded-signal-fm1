@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>~*faded_signal*~ :: names</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolygon points='8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5' fill='%23d9935a'/%3E%3C/svg%3E">
+<style>
+body { margin: 0; padding: 18px 12px 40px; background-color: #8f9a86;
+  background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 3px);
+  font-family: Verdana, Tahoma, Geneva, sans-serif; font-size: 11px; color: #3b3a33; }
+a { color: #a8552a; text-decoration: none; border-bottom: 1px dotted #a8552a; }
+#wrap { max-width: 770px; margin: 0 auto; }
+#banner { height: 96px; border: 1px solid #4d5246; position: relative; overflow: hidden;
+  background: linear-gradient(180deg, #e9c48d 0%, #e3a26c 38%, #b98a72 58%, #6f8a86 59%, #55716f 100%); }
+#banner h1 { position: absolute; left: 22px; top: 16px; margin: 0; font: italic 34px Georgia, serif; color: #fdf3dd; letter-spacing: 2px;
+  text-shadow: 2px 2px 0 rgba(80,60,40,.35); }
+#banner .sub { position: absolute; left: 26px; top: 62px; color: #fff6e2; font-size: 10px; letter-spacing: 3px; opacity: .85; }
+#nav { background: #4d5246; padding: 3px 8px; font-size: 10px; border: 1px solid #4d5246; border-top: 0; }
+#nav a { color: #efe5c8; border: 0; margin-right: 10px; }
+.entry { background: #f6f0de; border: 1px solid #6b6f5e; margin-top: 12px; }
+.entry .date { background: #c9b48d; color: #4a3f2c; font: bold 11px Georgia, serif; padding: 3px 8px; letter-spacing: 1px; border-bottom: 1px solid #8f7c5b; }
+.entry .body { padding: 10px 14px 10px; line-height: 1.65; }
+.entry h2 { font: italic 17px Georgia, serif; color: #55716f; margin: 0 0 6px; }
+.mood { font-size: 10px; color: #6d6a58; background: #ece3c9; padding: 3px 7px; margin: 8px 0 2px; border-left: 3px solid #d9935a; }
+button { font: bold 11px Verdana, sans-serif; color: #3b3a33; background: linear-gradient(#f8f1dc, #d8ccab);
+  border: 1px solid #77705a; padding: 4px 10px; cursor: pointer; }
+button:hover:not([disabled]) { background: linear-gradient(#fff6de, #e8b48a); }
+button[disabled] { color: #9a9480; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid #a8552a; outline-offset: 1px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.slot { display: grid; grid-template-columns: 58px 1fr auto; gap: 6px; align-items: center; margin: 4px 0; }
+.slot label { font: bold 11px "Courier New", monospace; color: #4d5246; }
+.slot.empty label { color: #9a9480; }
+.slot input { font: 13px "Courier New", monospace; text-transform: uppercase; border: 1px solid #77705a; background: #fbf7ea; padding: 3px 5px; min-width: 0; }
+.slot .st { font: 10px "Courier New", monospace; color: #6d6a58; min-width: 46px; }
+.slot .st.ok { color: #55716f; } .slot .st.err { color: #a3321e; }
+#log { font: 10px "Courier New", monospace; color: #4d5246; min-height: 14px; white-space: pre-wrap; margin-top: 6px; }
+#log.err { color: #a3321e; }
+</style>
+</head>
+<body>
+<div id="wrap">
+<div id="banner"><h1>names</h1><div class="sub">your songs and sounds &nbsp;::&nbsp; for faded signal 2.8+</div></div>
+<div id="nav"><a href="./">install</a> <a href="kit.html">drum kit</a> <a href="manual.html">manual</a> <a href="https://github.com/AveyCole/faded-signal-fm1">source</a></div>
+
+<div class="entry"><div class="date">step one ~ read them from the fm-1</div><div class="body">
+  Plug the FM-1 in by USB with Faded Signal running, close anything else using it (a DAW, another tab), then press read.
+  Use Chrome or Edge on a computer, or Chrome on Android with an OTG adapter.
+  <div style="margin:8px 0"><button id="read">read names from fm-1</button></div>
+  <div id="log">nothing read yet</div>
+</div></div>
+
+<div class="entry"><div class="date">step two ~ rename</div><div class="body">
+  <h2>songs and user sounds</h2>
+  Up to 12 letters, numbers or symbols each. Leave one blank to go back to SONG 1, USER 1 and so on.
+  Each name is saved on the FM-1 as soon as you press save; nothing restarts.
+  <div class="cols">
+    <div><b>songs</b> <span style="color:#6d6a58">(hold SAVE on the fm-1)</span><div id="songs"></div></div>
+    <div><b>user sounds</b> <span style="color:#6d6a58">(after the factory presets)</span><div id="users"></div></div>
+  </div>
+  <div style="margin-top:8px"><button id="save" disabled>save changed names</button></div>
+  <div class="mood">empty slots can be named too: the name is there when you save something into them.</div>
+</div></div>
+</div>
+
+<script>
+"use strict";
+const TAG = [0x7D, 0x44, 0x59];                                  // the backup protocol: F0 7D 'D' 'Y'
+const NSONG = 8, NUSER = 8, NAME_N = 12;
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = (s, err) => { $("log").textContent = s; $("log").className = err ? "err" : ""; };
+const clean = s => s.toUpperCase().replace(/[^ -~]/g, "").trim().slice(0, NAME_N);
+let have = null;                                                // [{kind, idx, used, name}]
+
+const PORT_RE = /fm-1|felucca|usb-midi|dinghy/i;
+async function connect() {
+  const access = await navigator.requestMIDIAccess({ sysex: true });
+  const outs = [...access.outputs.values()], base = s => s.replace(/\s+\d+$/, "");
+  for (const inp of access.inputs.values()) {
+    if (!PORT_RE.test(inp.name) || inp.state === "disconnected" || /ble|#/i.test(inp.name)) continue;
+    const out = outs.find(o => o.name === inp.name) || outs.find(o => base(o.name) === base(inp.name)) || (outs.length === 1 ? outs[0] : null);
+    if (!out) continue;
+    const lim = p => Promise.race([p, sleep(2000).then(() => { throw new Error("open timeout"); })]);
+    try { await lim(inp.open()); await lim(out.open()); } catch (_) { try { inp.close(); out.close(); } catch (e) {} continue; }
+    const q = [], waiters = [];
+    const on = e => { const d = e.data; if (d[0] !== 0xF0 || d[1] !== TAG[0] || d[2] !== TAG[1] || d[3] !== TAG[2]) return;
+      const w = waiters.shift(); w ? w(d) : q.push(d); };
+    inp.addEventListener("midimessage", on);
+    const link = {
+      async ask(msg, ms = 3000) { q.length = 0; out.send([0xF0, ...TAG, ...msg, 0xF7]);
+        if (q.length) return q.shift();
+        return new Promise(r => { const w = d => { clearTimeout(t); r(d); }; waiters.push(w);
+          const t = setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); r(null); }, ms); }); },
+      raw(b) { try { out.send(b); } catch (_) {} },
+      close() { inp.removeEventListener("midimessage", on); try { inp.close(); } catch (_) {} try { out.close(); } catch (_) {} } };
+    await sleep(200);
+    const h = await link.ask([0], 1500);
+    if (h && h[4] === 0) {
+      let p = 8 + h[7] * 4, name = ""; while (p < h.length && h[p] && h[p] !== 0xF7) name += String.fromCharCode(h[p++]);
+      return { link, name };
+    }
+    link.close();
+  }
+  throw new Error("no FM-1 answered. Is it plugged in by USB, running Faded Signal, and free of other apps?");
+}
+async function ask(dev, msg, ms) {                               // with retries: phones' USB MIDI drops a message now and then
+  for (let tries = 0; tries < 4; tries++) {
+    if (tries) { dev.link.raw([0xF7]); await sleep(150 * tries); }
+    const r = await dev.link.ask(msg, ms);
+    if (r) return r;
+  }
+  return null;
+}
+async function withFm1(fn) {
+  if (!navigator.requestMIDIAccess) return log("this browser has no Web MIDI: use Chrome or Edge", true);
+  let dev = null;
+  $("read").disabled = $("save").disabled = true;
+  try {
+    log("looking for the FM-1...");
+    dev = await connect();
+    if (!/^FADED SIGNAL/i.test(dev.name)) throw new Error(`the FM-1 runs "${dev.name}", not Faded Signal`);
+    await fn(dev);
+  } catch (e) { log(String(e.message || e), true); }
+  finally { if (dev) dev.link.close(); $("read").disabled = false; refresh(); }
+}
+
+function row(parent, kind, idx, used, name) {
+  const dflt = (kind ? "USER " : "SONG ") + (idx + 1);
+  const d = document.createElement("div"); d.className = "slot" + (used ? "" : " empty");
+  const id = `n${kind}_${idx}`;
+  d.innerHTML = `<label for="${id}">${dflt}</label><input id="${id}" maxlength="${NAME_N}" placeholder="${dflt}" aria-label="${dflt} name"><span class="st">${used ? "saved" : "empty"}</span>`;
+  d.querySelector("input").value = name;
+  d.querySelector("input").addEventListener("input", refresh);
+  parent.appendChild(d);
+}
+function show(list) {
+  $("songs").textContent = ""; $("users").textContent = "";
+  for (const e of list) row(e.kind ? $("users") : $("songs"), e.kind, e.idx, e.used, e.name);
+}
+function changed() { return have ? have.filter(e => clean($(`n${e.kind}_${e.idx}`).value) !== e.name) : []; }
+function refresh() { const c = changed(); $("save").disabled = !c.length; $("save").textContent = c.length ? `save ${c.length} changed name${c.length > 1 ? "s" : ""}` : "save changed names"; }
+
+$("read").addEventListener("click", () => withFm1(async dev => {
+  const r = await ask(dev, [5], 2000);
+  if (!r || r.length < 5 + 16 * 13) throw new Error(`${dev.name} doesn't know names yet: install Faded Signal 2.8 or newer first`);
+  const list = [];
+  for (let i = 0; i < NSONG + NUSER; i++) {
+    const p = 5 + i * 13; let name = "";
+    for (let k = 0; k < NAME_N && r[p + 1 + k]; k++) name += String.fromCharCode(r[p + 1 + k]);
+    list.push({ kind: i < NSONG ? 0 : 1, idx: i < NSONG ? i : i - NSONG, used: !!r[p], name });
+  }
+  have = list; show(list);
+  log(`read from ${dev.name}`);
+}));
+$("save").addEventListener("click", () => withFm1(async dev => {
+  const c = changed(); let ok = 0;
+  for (const e of c) {
+    const nm = clean($(`n${e.kind}_${e.idx}`).value), st = $(`n${e.kind}_${e.idx}`).nextElementSibling;
+    const r = await ask(dev, [6, e.kind, e.idx, ...[...nm].map(ch => ch.charCodeAt(0))], 2000);
+    if (r && r[7] === 0) { e.name = nm; $(`n${e.kind}_${e.idx}`).value = nm; st.textContent = "renamed"; st.className = "st ok"; ok++; }
+    else { st.textContent = "failed"; st.className = "st err"; }
+  }
+  log(ok === c.length ? `${ok} name${ok === 1 ? "" : "s"} saved on the FM-1` : `${c.length - ok} of ${c.length} didn't save: unplug and replug the FM-1, then try again`, ok !== c.length);
+}));
+</script>
+</body>
+</html>
