@@ -1,0 +1,8 @@
+3500 btn 11
+3600 keys 0x400
+3650 keys 0x0
+3700 keys 0x2000
+3750 keys 0x0
+3800 shot
+3900 btn 12
+6900 end

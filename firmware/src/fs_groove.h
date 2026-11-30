@@ -237,10 +237,12 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
     uint8_t p[G_NPARAM];
     const fs_kit_t *kit = &FS_KIT[fs_g.kit % G_NKIT];
     fs_dv_t *v = &g_dv[t];
-    int32_t drift = ONE + mul16(fs_noise(), kit->det), vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;
-    int32_t c = p[G_COLOR] * 516, s = p[G_SHAPE] * 516;               /* 0..1, Q16 */
+    int32_t drift, vol, c, s;
     uint32_t dec, i;
-    g_params(t, st, p);
+    g_params(t, st, p);                          /* the track's, with the step's locks: before anything reads p */
+    drift = ONE + mul16(fs_noise(), kit->det);
+    vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;
+    c = p[G_COLOR] * 516; s = p[G_SHAPE] * 516;  /* 0..1, Q16 */
     dec = FS_DECAY_SAMP[p[G_DECAY]];
     v->on = 0;                                 /* (the ISR is the only reader: no race, but be tidy) */
     v->type = (uint8_t)t; v->age = 0;
