@@ -255,11 +255,11 @@ static void fs_audio(int32_t *out, uint32_t n)
     fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
 
     {   /* ---- the voices */
-        /* the three sounds a voice may play: 0 the keys' (fs_p), 1 HEX's, 2 CHORD's (as they were recorded: fs_g.snd) */
-        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng; } bk[3];
+        /* the four sounds a voice may play: 0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's (as they were recorded: fs_g.snd) */
+        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng; } bk[4];
         uint32_t bi;
         const int32_t bend = bend_q12();
-        for (bi = 0; bi < 3u; bi++) {
+        for (bi = 0; bi < 4u; bi++) {
             const volatile uint8_t *pp = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_g.snd[bi - 1u] : fs_p;   /* (not recorded yet: the keys') */
             int32_t att_p = pp[P_ATTACK], rel_p = pp[P_RELEASE];
             bk[bi].wave = pp[P_WAVE] * 516;                          /* Q16 */
@@ -274,7 +274,7 @@ static void fs_audio(int32_t *out, uint32_t n)
             bk[bi].cut0 = (27 << 8) + 128 + pp[P_CUTOFF] * 206;         /* 40 Hz x 2^(8.5 cutoff), Q8 semitones */
             bk[bi].env_amt = pp[P_ENVAMT] * 157;                        /* 6.5 octaves at full */
             bk[bi].det_q16 = pitch_q16((int32_t)pp[P_DETUNE] * 1230 / 127);   /* up to 30 cents */
-            bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.pad[bi - 1u] : fs_eng;   /* (HEX / CHORD: theirs) */
+            bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (HEX / CHORD / FM: theirs) */
             bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
             bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
         }

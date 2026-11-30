@@ -1,0 +1,24 @@
+3500 btn 11
+3600 enc 1 6
+3700 keys 0x1
+3750 keys 0x0
+3800 keys 0x10
+3850 keys 0x0
+4000 keys 0x1000
+4050 keys 0x0
+4100 keys 0x2
+4150 keys 0x0
+4200 keys 0x8
+4250 keys 0x0
+4300 keys 0x20
+4350 keys 0x0
+4400 keys 0x100
+4450 keys 0x0
+4500 keys 0x400
+4550 keys 0x0
+4600 keys 0x2000
+4650 keys 0x0
+4700 shot
+4800 btn 12
+7800 shot
+7900 end

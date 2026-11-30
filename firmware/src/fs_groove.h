@@ -10,28 +10,40 @@
  * fs_g (bytes: no tearing that matters) and sets fs_play; the ISR reports fs_gstep / fs_gfrac. */
 #pragma once
 
-#define G_NT 6u                                 /* tracks */
+#define G_NT 7u                                 /* tracks (6 until v2.0) */
+#define G_NSYN 3u                               /* the synth lanes: HEX, CHORD, FM */
 #define G_NS 64u                                /* steps: 4 pages of 16 */
 #define G_PS 16u                                /* a page's */
 #define G_CHORD_MAX 5u                          /* a played chord's notes (the FM-1 has 8 voices) */
 #define G_NKIT 14u
-#define G_VER 2u                                /* 2: 64 steps, HEX / CHORD sounds of their own */
+#define G_VER 3u                                /* 2: 64 steps, HEX / CHORD sounds of their own; 3: the FM lane */
 enum { G_PITCH, G_DECAY, G_COLOR, G_SHAPE, G_VOL, G_PAN, G_NPARAM };
-enum { M_KICK, M_SNARE, M_METAL, M_PERC, M_HEX, M_CHORD };
+enum { M_KICK, M_SNARE, M_METAL, M_PERC, M_HEX, M_CHORD, M_FM };   /* M_FM: a second HEX, its own sound (FM's) */
 
 typedef struct {
     uint8_t ver, kit, swing, mute;              /* mute: bit t */
     uint16_t steps[G_NT][4];                    /* page p, bit s: step 16 p + s plays */
-    uint8_t pages, snd_ok;                      /* the pattern's length in pages (1..4); snd_ok: HEX / CHORD have theirs */
-    uint8_t snd[2][14];                         /* HEX, CHORD: the synth sound each plays (fs_p's 14, as recorded) */
+    uint8_t pages, snd_ok;                      /* the pattern's length in pages (1..4); snd_ok: bit h, lane h has its sound */
+    uint8_t snd[G_NSYN][14];                    /* HEX, CHORD, FM: the synth sound each plays (fs_p's 14) */
     uint8_t prm[G_NT][G_NPARAM];                /* PITCH DECAY COLOR SHAPE VOL PAN, 0..127 */
-    uint8_t note[2][G_NS];                      /* HEX, CHORD: the step's note (0 = the track's PITCH) */
-    uint8_t len[2][G_NS];                       /* HEX, CHORD: the step's length in steps (0 = deflen) */
-    uint8_t deflen[2];
+    uint8_t note[G_NSYN][G_NS];                 /* the synth lanes: the step's note (0 = the track's PITCH) */
+    uint8_t len[G_NSYN][G_NS];                  /* ... the step's length in steps (0 = deflen) */
+    uint8_t deflen[G_NSYN];
     uint8_t nv[G_NS];                           /* CHORD: a played chord's notes (0 = the SHAPE's chord) */
     int8_t iv[G_NS][G_CHORD_MAX];               /* ... above the step's note */
-    uint8_t pad[2];
+    uint8_t preset[G_NSYN];                     /* the synth lanes: the preset they play + 1 (0: recorded / the keys') */
+    uint8_t pad[3];
 } fs_groove_t;
+typedef struct {                                /* the groove as saved up to v1.9 (G_VER 2): 6 tracks, 2 synth lanes */
+    uint8_t ver, kit, swing, mute;
+    uint16_t steps[6][4];
+    uint8_t pages, snd_ok;
+    uint8_t snd[2][14];
+    uint8_t prm[6][G_NPARAM];
+    uint8_t note[2][G_NS], len[2][G_NS], deflen[2], nv[G_NS];
+    int8_t iv[G_NS][G_CHORD_MAX];
+    uint8_t pad[2];
+} fs_groove_v2_t;
 static fs_groove_t fs_g;
 static uint32_t g_on(uint32_t t, uint32_t s) { return fs_g.steps[t][s >> 4] >> (s & 15u) & 1u; }
 static void g_set(uint32_t t, uint32_t s, uint32_t on)
@@ -73,12 +85,13 @@ static volatile uint32_t fs_gfrac;              /* ... and how far into it, 0..1
 static const uint8_t G_DIV[G_NSPD] = {1, 2, 4, 8, 16};
 static const char *const G_SPD_NAME[G_NSPD] = {"2X", "1X", "1/2", "1/4", "1/8"};
 #define FS_LANE_MAGIC 0x4E4C5346u               /* "FSLN" */
-static struct { uint32_t magic; uint8_t spd[G_NT], pad[2]; } fs_lane = {FS_LANE_MAGIC, {1, 1, 1, 1, 1, 1}, {0, 0}};
+static struct { uint32_t magic; uint8_t spd[G_NT], eng[G_NSYN], pad[2]; } fs_lane = {FS_LANE_MAGIC, {1, 1, 1, 1, 1, 1, 1}, {0, 0, 1}, {0, 0}};   /* eng: the synth lanes' engines */
+typedef struct { uint32_t magic; uint8_t spd[6], eng[2]; } fs_lane_v2_t;   /* (as saved up to v1.9) */
 static uint32_t g_div(uint32_t t) { return G_DIV[fs_lane.spd[t] < G_NSPD ? fs_lane.spd[t] : 1u]; }
-static volatile int32_t fs_tstep[G_NT] = {-1, -1, -1, -1, -1, -1};   /* the ISR: each lane's step now */
+static volatile int32_t fs_tstep[G_NT] = {-1, -1, -1, -1, -1, -1, -1};   /* the ISR: each lane's step now */
 static volatile int32_t fs_gq = -1;             /* the ISR: 32nds since PLAY */
 static volatile uint32_t fs_qfrac;              /* ... how far into the 32nd, 0..1023 */
-static volatile int8_t fs_skip[G_NT] = {-1, -1, -1, -1, -1, -1};   /* a step not to play once (just played live) */
+static volatile int8_t fs_skip[G_NT] = {-1, -1, -1, -1, -1, -1, -1};   /* a step not to play once (just played live) */
 static volatile uint8_t fs_dia_root = 2, fs_dia_n = 7;   /* IN KEY's scale (the main loop's key and scale) */
 static volatile uint8_t fs_dia_iv[7] = {0, 2, 3, 5, 7, 9, 10};
 
@@ -133,10 +146,10 @@ static void fs_groove_default(void)
 {
     static const uint8_t DEF[G_NT][G_NPARAM] = {
         {30, 70, 40, 40, 110, 64}, {45, 50, 70, 40, 90, 64}, {64, 20, 50, 30, 55, 80},
-        {50, 45, 50, 40, 70, 44}, {62, 45, 64, 64, 90, 64}, {50, 100, 64, 127, 80, 64}};
+        {50, 45, 50, 40, 70, 44}, {62, 45, 64, 64, 90, 64}, {50, 100, 64, 127, 80, 64}, {69, 60, 64, 64, 85, 72}};
     static const char *const GRID[G_NT] = {
         "x......x..x.....", "....x.......x...", "x.x.x.x.x.x.x.x.",
-        ".......x.....x..", "x...x..x..x...x.", "x.......x......."};
+        ".......x.....x..", "x...x..x..x...x.", "x.......x.......", "................"};
     uint8_t *b = (uint8_t *)&fs_g;
     uint32_t i, t, s;
     for (i = 0; i < sizeof fs_g; i++) b[i] = 0;
@@ -147,21 +160,40 @@ static void fs_groove_default(void)
     }
     fs_g.note[0][4] = 65; fs_g.note[0][7] = 69; fs_g.note[0][10] = 67; fs_g.note[0][14] = 64;
     fs_g.note[1][8] = 48;                       /* C maj7 in D dorian */
-    fs_g.deflen[0] = 2; fs_g.deflen[1] = 8;
+    fs_g.deflen[0] = 2; fs_g.deflen[1] = 8; fs_g.deflen[2] = 2;
     fs_g.len[0][0] = 3; fs_g.len[0][4] = 2; fs_g.len[0][7] = 3; fs_g.len[0][10] = 4; fs_g.len[0][14] = 2;
     fs_g.len[1][0] = 8; fs_g.len[1][8] = 8;
     fs_groove_kit(0);
+}
+/* a groove saved by v1.9 or before (6 tracks): into this one, the FM lane empty (its sound: faded.c's default) */
+static void fs_groove_from_v2(const fs_groove_v2_t *o)
+{
+    uint32_t t, k, s;
+    fs_groove_default();
+    for (t = 0; t < G_NT; t++) for (k = 0; k < 4u; k++) fs_g.steps[t][k] = 0;   /* (the default's steps off) */
+    fs_g.kit = o->kit; fs_g.swing = o->swing; fs_g.mute = o->mute; fs_g.pages = o->pages; fs_g.snd_ok = o->snd_ok & 3u;
+    for (t = 0; t < 6u; t++) {
+        for (k = 0; k < 4u; k++) fs_g.steps[t][k] = o->steps[t][k];
+        for (k = 0; k < G_NPARAM; k++) fs_g.prm[t][k] = o->prm[t][k];
+    }
+    for (t = 0; t < 2u; t++) {
+        for (k = 0; k < 14u; k++) fs_g.snd[t][k] = o->snd[t][k];
+        for (s = 0; s < G_NS; s++) { fs_g.note[t][s] = o->note[t][s]; fs_g.len[t][s] = o->len[t][s]; }
+        fs_g.deflen[t] = o->deflen[t];
+        fs_g.preset[t] = o->pad[t];
+    }
+    for (s = 0; s < G_NS; s++) { fs_g.nv[s] = o->nv[s]; for (k = 0; k < G_CHORD_MAX; k++) fs_g.iv[s][k] = o->iv[s][k]; }
 }
 static void fs_groove_check(void)                /* (a loaded pattern: in range) */
 {
     uint32_t t, s, k;
     if (fs_g.kit >= G_NKIT) fs_g.kit = 0;
     if (fs_g.swing < 50u || fs_g.swing > 75u) fs_g.swing = 60;
-    fs_g.mute &= 0x3Fu;
+    fs_g.mute &= 0x7Fu;
     if (fs_g.pages < 1u || fs_g.pages > 4u) fs_g.pages = 1;
-    for (t = 0; t < 2u; t++) for (k = 0; k < 14u; k++) if (fs_g.snd[t][k] > 127u) fs_g.snd[t][k] = 64;
+    for (t = 0; t < G_NSYN; t++) for (k = 0; k < 14u; k++) if (fs_g.snd[t][k] > 127u) fs_g.snd[t][k] = 64;
     for (t = 0; t < G_NT; t++) for (k = 0; k < G_NPARAM; k++) if (fs_g.prm[t][k] > 127u) fs_g.prm[t][k] = 64;
-    for (t = 0; t < 2u; t++) {
+    for (t = 0; t < G_NSYN; t++) {
         if (fs_g.deflen[t] < 1u || fs_g.deflen[t] > G_NS) fs_g.deflen[t] = t ? 8 : 2;
         for (s = 0; s < G_NS; s++) {
             if (fs_g.note[t][s] > 120u) fs_g.note[t][s] = 0;
@@ -205,6 +237,8 @@ static uint32_t fs_chord(int32_t root, uint32_t shape, int32_t *out)   /* the SH
 static uint32_t fs_step_samples(void) { return 661500u / (fs_bpm < 40u ? 40u : fs_bpm); }   /* a 16th */
 static uint32_t g_hex_slot, g_chord_slot;
 #define G_HEX_ID 0x100u                         /* 32 ids: long notes overlap */
+#define G_FM_ID 0x300u                          /* the FM lane's 32 */
+static uint32_t g_fm_slot;
 #define G_CHORD_ID 0x200u                       /* 8 chords x 8 */
 static void g_trigger_synth(uint32_t t, uint32_t s)
 {
@@ -217,10 +251,11 @@ static void g_trigger_synth(uint32_t t, uint32_t s)
     uint32_t rel = pitch_q16(((int32_t)p[G_DECAY] - 64) * 1536);     /* 4^((decay - 64) / 64) */
     int32_t gate = (int32_t)(fs_step_len(t, s) * fs_step_samples() * g_div(t) / 2u) - 176, note = fs_step_note(t, s);   /* (a lane's steps: its speed's) */
     if (gate < 441) gate = 441;
-    if (t == M_HEX) {
-        uint32_t atk = pitch_q16(((int32_t)p[G_SHAPE] - 64) * 1536);
-        fs_seq_note((uint16_t)(G_HEX_ID + g_hex_slot), (uint8_t)g_clamp(note, 12, 120), amp, gate, pan, bright, atk, rel, 1);
-        g_hex_slot = (g_hex_slot + 1u) & 31u;
+    if (t != M_CHORD) {                         /* HEX and FM: a note (bank 1 HEX's sound, 3 FM's) */
+        uint32_t atk = pitch_q16(((int32_t)p[G_SHAPE] - 64) * 1536), *slot = t == M_FM ? &g_fm_slot : &g_hex_slot;
+        fs_seq_note((uint16_t)((t == M_FM ? G_FM_ID : G_HEX_ID) + *slot), (uint8_t)g_clamp(note, 12, 120), amp, gate, pan,
+                    bright, atk, rel, t == M_FM ? 3u : 1u);
+        *slot = (*slot + 1u) & 31u;
     } else {
         int32_t nn[G_CHORD_MAX];
         uint32_t n, k;
@@ -360,7 +395,7 @@ static int32_t g_steplen8(uint32_t s)            /* swung: the even steps long, 
 static void g_release_all(void)
 {
     uint32_t k;
-    for (k = 0; k < 32u; k++) fs_seq_release((uint16_t)(G_HEX_ID + k));
+    for (k = 0; k < 32u; k++) { fs_seq_release((uint16_t)(G_HEX_ID + k)); fs_seq_release((uint16_t)(G_FM_ID + k)); }
     for (k = 0; k < 64u; k++) fs_seq_release((uint16_t)(G_CHORD_ID + k));
 }
 static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)

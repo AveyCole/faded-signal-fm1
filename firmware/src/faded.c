@@ -90,6 +90,20 @@ static const preset_t PRESET[] = {
     {"FM BASS",       {11, 15, 70, 30, 85, 0, 25, 20, 40, 20, 70, 20, 50, 35}, 92, 1},
     {"TINE ORGAN",    {32, 50, 100, 5, 30, 5, 40, 75, 50, 55, 45, 110, 115, 60}, 84, 1},
     {"BROKEN MUSIC BOX", {101, 30, 115, 0, 60, 0, 70, 90, 70, 75, 0, 60, 0, 55}, 78, 1},
+    /* after Legowelt's "magic DX7" cart, reduced to two operators by tools/dx7_to_fs.py (its main pair's ratio and
+     * depth, its carrier's envelope), then by ear */
+    {"EINSTOF PIANO", {16, 62, 118, 4, 109, 20, 100, 45, 40, 60, 0, 70, 0, 111}, 84, 1},
+    {"DELICHO", {16, 56, 118, 4, 105, 5, 95, 45, 40, 60, 0, 70, 41, 84}, 84, 1},
+    {"OVERCAST", {5, 50, 118, 4, 105, 40, 91, 45, 40, 60, 0, 70, 127, 95}, 84, 1},
+    {"RAINY HILLS", {37, 104, 118, 4, 68, 84, 82, 45, 40, 60, 0, 70, 106, 10}, 84, 1},
+    {"SYNTHOTAPE", {16, 68, 118, 4, 93, 90, 84, 45, 40, 60, 0, 70, 126, 41}, 84, 1},
+    {"SPACE PROPHET", {16, 74, 118, 4, 111, 72, 97, 45, 40, 60, 0, 70, 110, 99}, 84, 1},
+    {"LOW CAR POP", {16, 116, 118, 4, 115, 68, 82, 45, 40, 60, 0, 70, 108, 101}, 84, 1},
+    {"VELO BLEEP", {5, 20, 118, 4, 117, 20, 91, 45, 40, 60, 0, 70, 0, 127}, 84, 1},
+    {"DIM PACIFIC", {5, 20, 118, 4, 107, 9, 76, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
+    {"SEQUENCE ME", {5, 20, 118, 4, 91, 29, 78, 45, 40, 60, 0, 70, 54, 50}, 84, 1},
+    {"FELINE SAW", {5, 80, 118, 4, 122, 0, 72, 45, 40, 60, 0, 70, 127, 61}, 84, 1},
+    {"SWISSYNTH", {16, 44, 118, 4, 113, 0, 65, 45, 40, 60, 0, 70, 127, 10}, 84, 1},
 };
 #define NPRESET (sizeof PRESET / sizeof PRESET[0])
 typedef struct { const char *name; uint8_t iv[7], n; } scale_t;
@@ -161,15 +175,23 @@ static char *preset_name(char *s, uint32_t i)
     if (is_user(i)) put_u(put(s, "USER "), i - NPRESET + 1u); else put(s, PRESET[i % NPRESET].name);
     return s;
 }
-/* GROOVE, HEX or CHORD selected: PRESETS gives the track a sound of its own (fs_g.pad[h]: the preset + 1) */
+/* GROOVE, HEX or CHORD selected: PRESETS gives the track a sound of its own (fs_g.preset[h]: the preset + 1) */
+static void lane_sound(uint32_t h, uint32_t i)   /* synth lane h plays preset i */
+{
+    uint32_t k;
+    for (k = 0; k < P_NPARAM; k++) fs_g.snd[h][k] = is_user(i) ? user.p[i - NPRESET][k] : PRESET[i].p[k];
+    fs_g.snd_ok |= (uint8_t)(1u << h);
+    fs_g.preset[h] = (uint8_t)(i + 1u);
+    fs_lane.eng[h] = is_user(i) ? eng.user[i - NPRESET] : PRESET[i].eng;
+}
 static void track_preset(uint32_t h, int32_t e)
 {
-    uint32_t i = fs_g.pad[h] ? fs_g.pad[h] - 1u : set.preset, k;
+    uint32_t i = fs_g.preset[h] ? fs_g.preset[h] - 1u : set.preset, k;
     i = next_preset(i, e);
     for (k = 0; k < P_NPARAM; k++) fs_g.snd[h][k] = is_user(i) ? user.p[i - NPRESET][k] : PRESET[i].p[k];
     fs_g.snd_ok |= (uint8_t)(1u << h);
-    fs_g.pad[h] = (uint8_t)(i + 1u);
-    fs_lane.pad[h] = is_user(i) ? eng.user[i - NPRESET] : PRESET[i].eng;   /* (its engine) */
+    fs_g.preset[h] = (uint8_t)(i + 1u);
+    fs_lane.eng[h] = is_user(i) ? eng.user[i - NPRESET] : PRESET[i].eng;   /* (its engine) */
 }
 static void step_preset(int32_t e)               /* PRESETS: the factory's, then the user's that are used */
 {
@@ -202,17 +224,34 @@ static void set_load(void)
         uint32_t i; eng.magic = ENG_MAGIC; eng.live = 0; for (i = 0; i < NUSER; i++) eng.user[i] = 0;
         if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
     }
-    if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) fs_groove_default();   /* the groove: blob 0 */
+    if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) {   /* the groove: blob 0 (v1.9's: 6 tracks, converted) */
+        static fs_groove_v2_t og;
+        if (!blob_load(0, &og, sizeof og) && og.ver == 2u) fs_groove_from_v2(&og); else fs_groove_default();
+    }
     fs_groove_check();
-    if (fs_g.pad[0] > nsounds()) fs_g.pad[0] = 0;   /* HEX / CHORD: the preset they play (+ 1) */
-    if (fs_g.pad[1] > nsounds()) fs_g.pad[1] = 0;
+    { uint32_t h; for (h = 0; h < G_NSYN; h++) if (fs_g.preset[h] > nsounds()) fs_g.preset[h] = 0; }   /* the synth lanes' presets (+ 1) */
     if (blob_load(2, &fs_lkf, sizeof fs_lkf) || fs_lkf.magic != FS_LK_MAGIC) {   /* none, or not ours: no locks */
+        static struct { uint32_t magic; uint8_t lk[6][G_NS][G_NLK]; } ol;   /* (v1.9's: 6 tracks) */
         uint8_t *b = &fs_lk[0][0][0]; uint32_t i;
         for (i = 0; i < sizeof fs_lk; i++) b[i] = 0;
+        if (!blob_load(2, &ol, sizeof ol) && ol.magic == FS_LK_MAGIC) {
+            const uint8_t *a = &ol.lk[0][0][0];
+            for (i = 0; i < sizeof ol.lk; i++) b[i] = a[i];
+        }
     }
     fs_lk_check();
     if (blob_load(3, &fs_lane, sizeof fs_lane) || fs_lane.magic != FS_LANE_MAGIC) {   /* the lanes' speeds: blob 3 */
+        fs_lane_v2_t ol;
         uint32_t i; fs_lane.magic = FS_LANE_MAGIC; for (i = 0; i < G_NT; i++) fs_lane.spd[i] = 1;
+        fs_lane.eng[0] = fs_lane.eng[1] = 0; fs_lane.eng[2] = 1;
+        if (!blob_load(3, &ol, sizeof ol) && ol.magic == FS_LANE_MAGIC) {   /* (v1.9's: 6 lanes) */
+            for (i = 0; i < 6u; i++) fs_lane.spd[i] = ol.spd[i];
+            fs_lane.eng[0] = ol.eng[0]; fs_lane.eng[1] = ol.eng[1];
+        }
+    }
+    if (!(fs_g.snd_ok >> 2 & 1u)) {              /* the FM lane, never given a sound: EINSTOF PIANO */
+        uint32_t i;
+        for (i = 0; i < NPRESET; i++) if (PRESET[i].name[0] == 'E' && PRESET[i].name[1] == 'I') { lane_sound(2, i); break; }
     }
     { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }                               /* the p-locks: blob 2 */
 }
@@ -341,7 +380,7 @@ static void draw_name(uint32_t page)
     else if (page == PG_GROOVE && g_track >= M_HEX) {   /* HEX / CHORD: the sound the track plays */
         uint32_t h = g_track - M_HEX;
         char *p = put(s, G_TNAME[g_track]); p = put(p, "  ");
-        if (fs_g.pad[h]) preset_name(p, fs_g.pad[h] - 1u); else put(p, fs_g.snd_ok >> h & 1u ? "RECORDED" : "MAIN SOUND");
+        if (fs_g.preset[h]) preset_name(p, fs_g.preset[h] - 1u); else put(p, fs_g.snd_ok >> h & 1u ? "RECORDED" : "MAIN SOUND");
         n = s;
     }
     else if (page == PG_GROOVE) { put(put(s, "KIT  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit */
@@ -449,7 +488,7 @@ static void take_commit(void)
         for (j = i; j && take.note[j - 1u] > take.note[j]; j--) {
             uint8_t x = take.note[j]; take.note[j] = take.note[j - 1u]; take.note[j - 1u] = x;
         }
-    t = n == 1u ? M_HEX : M_CHORD;
+    t = n == 1u ? (g_track == M_FM ? M_FM : M_HEX) : M_CHORD;   /* (one note: the FM lane when it's the one selected) */
     h = t - M_HEX;
     {                                            /* the step heard, in the lane's own steps (its speed) */
         uint32_t d = g_div(t), st = take.q / d, pos = ((take.q % d) * 1024u + take.qf) / d;
@@ -467,8 +506,8 @@ static void take_commit(void)
     }
     for (i = 0; i < P_NPARAM; i++) fs_g.snd[h][i] = set.p[i];   /* the sound it was played with */
     fs_g.snd_ok |= (uint8_t)(1u << h);
-    fs_g.pad[h] = (uint8_t)(set.preset + 1u);   /* (the preset it was played with) */
-    fs_lane.pad[h] = eng.live;                  /* (and its engine) */
+    fs_g.preset[h] = (uint8_t)(set.preset + 1u);   /* (the preset it was played with) */
+    fs_lane.eng[h] = eng.live;                  /* (and its engine) */
     g_set(t, (uint32_t)s, 1);
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
@@ -494,7 +533,7 @@ static void rec_off(uint32_t note)
 }
 
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
-static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD"};
+static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM"};
 static const char *const G_PNAME[3][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"SPEED", "", "", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
@@ -507,18 +546,18 @@ static void draw_groove(int32_t ps)
     uint32_t t, s, p;
     cv_begin(240, 92, C_BG);
     for (t = 0; t < G_NT; t++) {
-        int32_t y = 2 + (int32_t)t * 15;
+        int32_t y = 1 + (int32_t)t * 13;          /* (7 rows of 13: the FM lane fits) */
         uint32_t muted = fs_g.mute >> t & 1u;
         cv_text(2, y - 1, &FONT_S, G_TNAME[t], t == g_track ? C_ACC : muted ? C_BAR : C_FAINT);
-        if (fs_lane.spd[t] != 1u) cv_rect(31, y + (fs_lane.spd[t] ? 9 : 1), 3, 3, C_ACC);   /* not 1X: a dot (low: slower) */
+        if (fs_lane.spd[t] != 1u) cv_rect(31, y + (fs_lane.spd[t] ? 8 : 1), 3, 3, C_ACC);   /* not 1X: a dot (low: slower) */
         for (s = 0; s < G_PS; s++) {
             uint32_t st = g_view * G_PS + s, on = g_on(t, st);
             uint16_t c = on ? (muted ? C_FAINT : t == g_track ? C_ACC : C_TEAL) : C_BAR;
             if (ps >= 0 && (int32_t)st == fs_tstep[t]) c = on ? C_CREAM : C_FAINT;   /* (each lane: its own playhead) */
             if (st >= g_len()) c = on ? C_FAINT : RGB(28, 30, 40);   /* (past the pattern's end) */
-            cv_rect(36 + (int32_t)s * 13, y, 11, 12, c);
+            cv_rect(36 + (int32_t)s * 13, y, 11, 11, c);
             if (on && g_locked(t, st)) cv_rect(36 + (int32_t)s * 13 + 4, y + 4, 3, 4, C_BG);   /* a p-lock: a dot */
-            if ((int32_t)st == g_held && t == g_track) cv_rect(36 + (int32_t)s * 13, y + 10, 11, 2, C_CREAM);   /* held */
+            if ((int32_t)st == g_held && t == g_track) cv_rect(36 + (int32_t)s * 13, y + 9, 11, 2, C_CREAM);   /* held */
         }
     }
     for (p = 0; p < 4u; p++)                     /* the pages: this one, the pattern's, the playhead's */
@@ -1030,7 +1069,7 @@ static void app_main(void)
         }
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
         {
-            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.pad[0] << 13 ^ (uint32_t)fs_g.pad[1] << 20 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
+            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }
         info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13;
