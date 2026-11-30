@@ -25,7 +25,7 @@ enum { P_WAVE, P_DETUNE, P_CUTOFF, P_RESO, P_ENVAMT, P_ATTACK, P_RELEASE, P_WOBB
 static volatile uint8_t fs_p[P_NPARAM];
 /* the oscillators' engine: 0 ANALOG (saw / pulse, triangle sub), 1 FM (a sine carrier and a sine modulator for each of
  * the two, WAVE the modulator's ratio, ENV the index's depth, the index following the envelope; a sine sub) */
-#define FS_NENG 2u
+#define FS_NENG 3u                               /* 2: DX, six operators (fs_dx.h) */
 static volatile uint8_t fs_eng;                 /* the keys' sound's */
 static const int32_t FS_FM_RATIO[12] = {        /* Q16: 0.5 1 1.5 2 2.5 3 3.5 4 5 6 7 9 */
     32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144, 327680, 393216, 458752, 589824};
@@ -99,6 +99,7 @@ typedef struct {
     uint32_t atk_mul, rel_mul;                  /* Q16: the attack's and the release's time x */
 } fs_voice_t;
 static fs_voice_t fs_v[FS_NV];
+#include "fs_dx.h"                              /* the DX engine (its voices' operators) */
 static volatile int32_t fs_live_amp = 65536;    /* the keys' level (the mixer's LIVE), Q16 */
 static uint32_t fs_vcount;
 
@@ -134,6 +135,7 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
         pan = mul16(pan, 32768 + (int32_t)(fs_xr() >> 17));   /* x 0.5 .. 1 */
         v->gl = ONE - pan; v->gr = ONE + pan;
         v->amp = fs_live_amp; v->bright = 0; v->gate = -1; v->atk_mul = v->rel_mul = ONE; v->bank = 0;
+        fs_dx_on(best, 0);                      /* (the DX engine's operators: from silence) */
         return v;
     }
 }
@@ -256,7 +258,7 @@ static void fs_audio(int32_t *out, uint32_t n)
 
     {   /* ---- the voices */
         /* the four sounds a voice may play: 0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's (as they were recorded: fs_g.snd) */
-        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng; } bk[4];
+        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt; const fs_dxpatch_t *dxp; } bk[4];
         uint32_t bi;
         const int32_t bend = bend_q12();
         for (bi = 0; bi < 4u; bi++) {
@@ -277,6 +279,8 @@ static void fs_audio(int32_t *out, uint32_t n)
             bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (HEX / CHORD / FM: theirs) */
             bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
             bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
+            bk[bi].fmamt = pp[P_ENVAMT];
+            bk[bi].dxp = &FS_DX[pp[P_WAVE] * FS_DX_N / 128u];   /* DX: WAVE picks the patch */
         }
         int32_t pw;
         pwm_ph += n * 26295u;                   /* 0.27 Hz (2^32 x 0.27 / 44100 a frame) */
@@ -290,7 +294,7 @@ static void fs_audio(int32_t *out, uint32_t n)
             const int32_t a_c = bk[v->bank].a_c, r_c = bk[v->bank].r_c, d_c = bk[v->bank].d_c;
             const int32_t k_q16 = bk[v->bank].k_q16, cut0 = bk[v->bank].cut0, env_amt = bk[v->bank].env_amt;
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
-            const uint32_t fm = bk[v->bank].eng == 1u;
+            const uint32_t fm = bk[v->bank].eng == 1u, dx = bk[v->bank].eng == 2u;
             const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
             base_inc = fs_note_inc(v->note);
             /* a groove note: its attack and release times x, its level */
@@ -327,6 +331,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                     de15 = ((env >> 13) - e15) / mm;
                 }
                 gle = mul16(gain, v->gl); gre = mul16(gain, v->gr);   /* x 0.2 (x a groove note's level) and the pan */
+                if (dx) fs_dx_block(vi, bk[v->bank].dxp, m, inc1, bk[v->bank].fmamt, st == 2u);   /* DX: six envelopes */
                 if (fm) {                               /* FM: the modulators' steps, the index (a quarter, then the envelope) */
                     inc4 = (uint32_t)(((uint64_t)inc1 * (uint32_t)ratio) >> 16);
                     inc5 = (uint32_t)(((uint64_t)inc2 * (uint32_t)ratio) >> 16);
@@ -335,6 +340,7 @@ static void fs_audio(int32_t *out, uint32_t n)
 #define BLEP(t, dt) ((t) < (dt) || (t) > ONE - (dt) ? fs_blep(t, dt) : 0)   /* (only near an edge) */
                 for (j = 0; j < m; j++) {
                     int32_t t1, t2, s1, s2, q, o, x, v1, v2, v3, y;
+                    if (dx) { x = fs_dx_tick(vi); goto filt; }   /* DX: the six operators */
                     if (fm) {                           /* two FM pairs, a sine sub */
                         uint32_t m1 = (uint32_t)mul16(fs_sin(p4) << 1, idx) << 16, m2 = (uint32_t)mul16(fs_sin(p5) << 1, idx) << 16;
                         o = (fs_sin(p1 + m1) + fs_sin(p2 + m2));          /* (Q15 + Q15: Q16 / 2 x 2) */
