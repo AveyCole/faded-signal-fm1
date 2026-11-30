@@ -62,7 +62,7 @@ DATA_FAMILY = "DINGHY"              # the SMK store's owner tag (store.h): 1..7 
 SCREEN_NAME = "DINGHY"              # the update loader's screen (FM-1, ldr_screen.c): the name and its colour (RGB565)
 SCREEN_COLOUR = 0xB47F              # lilac, #B48CFF
 PRODUCT = "FM-1_990"
-FADED_ID = "FM-1_912"                # Faded Signal for FM-1                # Dinghy: 99N (OUR_LOADER in the installer wants FM-1_9NN). Your fork: pick your own
+FADED_ID = "FM-1_962"                # Faded Signal for FM-1                # Dinghy: 99N (OUR_LOADER in the installer wants FM-1_9NN). Your fork: pick your own
 VERSION = None                      # APP_VER for release builds
 
 
