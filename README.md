@@ -44,6 +44,8 @@ switch to another firmware. Installing firmware is at your own risk.
 
 ## Build
 
+**Manual:** [aveycole.github.io/faded-signal-fm1/manual.html](https://aveycole.github.io/faded-signal-fm1/manual.html) ([PDF](docs/faded-signal-manual.pdf)).
+
 See [docs/DINGHY.md](docs/DINGHY.md) for the toolchain; `python tools/build.py` makes `build/faded-signal.fwsc`.
 
 GPL-3.0. Built on Dinghy by zvenson. The DX engine (`firmware/src/fs_dx.h`) is a C port of the DX7 core of [MSFA](https://github.com/google/music-synthesizer-for-android), Copyright 2012 Google Inc., Apache License 2.0. The second core's start-up and job hand-off (`firmware/hal/fm1_cpu1.h`) come from [X0X](https://github.com/charlesvestal/fm1-x0x) by Charles Vestal, after [Melodee](https://github.com/keremimo/melodee) by Kerem Kilic, by way of [SLOOP](https://github.com/andrerezemini/sloop-lab) by Andre Rezemini (GPL-3.0).
