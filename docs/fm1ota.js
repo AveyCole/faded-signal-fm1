@@ -79,8 +79,7 @@ const FM1 = (() => {
   // ---- MIDI ----
   let access = null;
   async function init() { access = await navigator.requestMIDIAccess({ sysex: true }); }
-  async function open(inp, out) {
-    await inp.open(); await out.open();   // a port that just appeared drops what is sent before it is open
+  function open(inp, out) {
     const q = [], waiters = [];
     const on = e => { if (e.data[0] !== 0xF0) return; const w = waiters.shift(); w ? w(e.data) : q.push(e.data); };
     inp.addEventListener("midimessage", on);
@@ -108,7 +107,7 @@ const FM1 = (() => {
       if (!PORT_RE.test(inp.name) || inp.state === "disconnected") continue;
       const out = pairOut(inp); if (!out) continue;
       if (/ble|#/i.test(inp.name)) continue;   // bluetooth links, not the USB updater
-      let link; try { link = await open(inp, out); } catch (_) { continue; }
+      const link = open(inp, out);
       await sleep(300);
       const id = await handshake(link);
       if (id && (!want || want(id))) return { link, id };
@@ -147,7 +146,7 @@ const FM1 = (() => {
       dev.link.close();
       if (!r.finished) throw new Error("the FM-1 stopped answering; nothing was written");
       step("switching to update mode…"); await sleep(3000);
-      ota = await waitFor(i => i.loader, 20);
+      ota = await waitFor(i => i.loader, 10);
       if (!ota) { step("now unplug the fm-1's usb cable and plug it back in. it carries on by itself"); ota = await waitFor(i => i.loader, 120); }
       if (!ota) throw new Error("the update loader did not appear (chrome sees: " + [...access.inputs.values()].map(i => i.name + " " + i.state).join(", ") + "). Replug the USB cable and press connect, then install again");
     }
