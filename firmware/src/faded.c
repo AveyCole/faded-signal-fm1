@@ -188,8 +188,8 @@ static const char *const NOTE_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", 
 
 
 /* the pages: four parameters each (GLOBAL, GROOVE, FX, MIXER: their own) */
-enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, PG_FX, PG_MIX, PG_GENIE, NPAGE };
-static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE", "FX", "MIXER", "GENIE"};
+enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, PG_FX, PG_MIX, PG_GENIE, PG_SONG, NPAGE };
+static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE", "FX", "MIXER", "GENIE", "SONGS"};
 #define NSOUNDPG 5u                             /* the pages SELECT walks */
 static const int8_t PAGE_P[4][4] = {
     {P_WAVE, P_DETUNE, P_SUB, P_CHORUS},
@@ -482,6 +482,7 @@ static void draw_name(uint32_t page)
     }
     else if (page == PG_GROOVE) { put(put(s, "KIT  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit */
     else if (page == PG_GENIE) { put(put(s, "GENIE  "), G_TNAME[g_track]); n = s; }
+    else if (page == PG_SONG) { put(s, "SONGS"); n = s; }
     strip_text(24, 34, text_w(&FONT_L, n) <= 236 ? &FONT_L : &FONT_S, n, toast_t ? C_ACC : page == PG_GROOVE ? C_TEAL : C_CREAM);
 }
 static void draw_info(void)
@@ -640,6 +641,7 @@ static const char *const G_PNAME[3][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, 
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
+static uint32_t save_down, save_t;             /* SAVE pressed: a tap saves, held 0.6 s opens SONGS */
 static uint32_t arp_hold, arp_hold_t;           /* ARP pressed on the GROOVE page: clears the track if held 0.7 s */              /* ... it was on when pressed; a knob turned while it was held */
 static void note_name(char *s, uint32_t n) { put_u(put(s, NOTE_NAME[n % 12u]), n / 12u - 1u); }
 
@@ -940,6 +942,73 @@ static void splash(void)
     while (fm1_in.notes) platform_poll();        /* the key that skipped it plays nothing */
 }
 
+/* ---- songs: SAVE held opens SONGS: 8 of them in the slots (16 KiB each), all of it: the sound and the settings, the
+ * groove, its p-locks, the lanes' speeds and engines. (The user's 8 sounds stay apart: a song on one plays what it
+ * holds now.) Saving waits for the groove to stop: an erase stalls the sound */
+#define SONG_MAGIC 0x474E4F53u                  /* "SONG" */
+#define NSONG 8u
+static struct {
+    uint32_t magic;
+    uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane];
+    fs_groove_t g;
+    uint8_t lk[G_NT][G_NS][G_NLK];
+} song;
+static uint32_t song_sel, song_used, song_back;
+static void song_scan(void)                      /* which slots hold a song (of this layout) */
+{
+    uint32_t i;
+    song_used = 0;
+    for (i = 0; i < NSONG; i++) if (!slot_load(i, &song, sizeof song) && song.magic == SONG_MAGIC) song_used |= 1u << i;
+}
+static int song_save(uint32_t i)
+{
+    const uint8_t *a; uint32_t k;
+    song.magic = SONG_MAGIC;
+    eng_stamp();
+    a = (const uint8_t *)&set; for (k = 0; k < sizeof set; k++) song.setb[k] = a[k];
+    a = (const uint8_t *)&eng; for (k = 0; k < sizeof eng; k++) song.engb[k] = a[k];
+    a = (const uint8_t *)&fs_lane; for (k = 0; k < sizeof fs_lane; k++) song.laneb[k] = a[k];
+    song.g = fs_g;
+    a = &fs_lk[0][0][0]; for (k = 0; k < sizeof song.lk; k++) (&song.lk[0][0][0])[k] = a[k];
+    if (slot_save(i, &song, sizeof song)) return -1;
+    song_used |= 1u << i;
+    return 0;
+}
+static int song_load(uint32_t i)                 /* (the sound picks it up at once: the copy with the audio held off) */
+{
+    uint8_t *d; uint32_t k;
+    if (slot_load(i, &song, sizeof song) || song.magic != SONG_MAGIC) return -1;
+    fm1_irq_off();
+    d = (uint8_t *)&set; for (k = 0; k < sizeof set; k++) d[k] = song.setb[k];
+    d = (uint8_t *)&eng; for (k = 0; k < sizeof eng; k++) d[k] = song.engb[k];
+    d = (uint8_t *)&fs_lane; for (k = 0; k < sizeof fs_lane; k++) d[k] = song.laneb[k];
+    fs_g = song.g;
+    d = &fs_lk[0][0][0]; for (k = 0; k < sizeof song.lk; k++) d[k] = (&song.lk[0][0][0])[k];
+    fs_groove_check();
+    fs_lk_check();
+    fm1_irq_on();
+    set_check();
+    preset_refind();
+    return 0;
+}
+static void draw_songs(void)
+{
+    uint32_t i;
+    char s[16];
+    for (i = 0; i < NSONG; i++) {
+        uint32_t f = i == song_sel, u = song_used >> i & 1u;
+        const char *v = u ? "SAVED" : "EMPTY";
+        cv_begin(240, 16, f ? C_BAR : C_BG);
+        put_u(put(s, "SONG "), i + 1u);
+        cv_text(10, 0, &FONT_S, s, f ? C_ACC : u ? C_CREAM : C_FAINT);
+        cv_text(230 - (int32_t)text_w(&FONT_S, v), 0, &FONT_S, v, u ? C_TEAL : C_FAINT);
+        cv_blit(0, 82u + i * 16u);
+    }
+    cv_begin(240, 22, C_BG);
+    cv_text((240 - text_w(&FONT_S, "SAVE STORE  SEL LOAD  GLO BACK")) / 2, 5, &FONT_S, "SAVE STORE  SEL LOAD  GLO BACK", C_FAINT);
+    cv_blit(0, 216);
+}
+
 /* page pg (1..3) empty on every track (no steps, no locks): it becomes a copy of page pg - 1 (steps, their notes,
  * lengths, chords and p-locks). One with something in it is left as it is (a page shortened away and added back) */
 static void g_page_dup(uint32_t pg)
@@ -1019,6 +1088,34 @@ static void app_main(void)
         }
 
         b = fm1_input_edges(&rel);               /* buttons pressed since the last call */
+        if (page == PG_SONG) {                   /* SONGS: SAVE stores, SEL loads, GLO (or HOME) back */
+            char s[16];
+            put_u(put(s, "SONG "), song_sel + 1u);
+            if (b & (1u << BTN_SAVE)) {
+                if (fs_play) say("STOP TO SAVE", "");
+                else if (song_save(song_sel)) say("SAVE FAILED", "");
+                else say(s, "  SAVED");
+            }
+            if (b & (1u << BTN_SEL)) {
+                if (!(song_used >> song_sel & 1u)) say(s, "  EMPTY");
+                else if (song_load(song_sel)) say("LOAD FAILED", "");
+                else { set_apply(); dirty = 1; g_dirty = 1; t_change = fm1_ms; say(s, "  LOADED"); }
+            }
+            if (b & (1u << BTN_GLO | 1u << BTN_HOME)) page = song_back;
+            b &= ~((1u << BTN_SAVE) | (1u << BTN_SEL) | (1u << BTN_GLO) | (1u << BTN_HOME) | (1u << BTN_ARP));
+        } else if (page != PG_GENIE) {           /* SAVE: a tap saves as it always has (on letting go); held 0.6 s, SONGS */
+            if (b & (1u << BTN_SAVE)) { save_down = 1; save_t = fm1_ms; }
+            b &= ~(1u << BTN_SAVE);
+            if (save_down && (rel & (1u << BTN_SAVE))) {
+                save_down = 0;
+                if (page == PG_GROOVE) { gdirty = 1; t_change = fm1_ms - 2001u; say("GROOVE  SAVED", ""); }
+                else { save_user(); udirty = dirty = 1; t_change = fm1_ms - 2001u; }
+            }
+            if (save_down && fm1_ms - save_t >= 600u) {
+                save_down = 0;
+                song_back = page; page = PG_SONG; song_scan();
+            }
+        }
         if (page == PG_GENIE) {                  /* the Genie: SAVE generate, OCT- undo, OCT+ cancel the queue, GLO back */
             int r = GR_NONE;
             if (b & (1u << BTN_SAVE)) r = gn_generate(g_track, fm1_ms * 2654435761u ^ fs_gfrac);
@@ -1068,10 +1165,6 @@ static void app_main(void)
             for (k = 0; k < G_NS; k++) g_unlock(g_track, k);
             g_dirty = 1; say("CLEARED  ", G_TNAME[g_track]);
         }
-        if (b & (1u << BTN_SAVE)) {
-            if (page == PG_GROOVE) { gdirty = 1; t_change = fm1_ms - 2001u; say("GROOVE  SAVED", ""); }
-            else { save_user(); udirty = dirty = 1; t_change = fm1_ms - 2001u; }
-        }
         if (b & (1u << BTN_EDIT)) page = page == PG_MIX ? PG_TONE : PG_MIX;   /* EDIT: the mixer */
         if (b & (1u << BTN_LFO)) page = PG_FILTER;
         if (b & (1u << BTN_ENV)) page = PG_ENV;
@@ -1082,11 +1175,13 @@ static void app_main(void)
             for (k = 0; k < 27u; k++) key_up(k);
         page_was = page;
         if ((e = fm1_enc_take(ENC_SELECT)) != 0) {
-            if (page == PG_GENIE) { gn_focus = (uint32_t)clampi((int32_t)gn_focus + e, 0, GENIE_ROWS - 1); gn_intro = 0; gn_res = GR_NONE; }
+            if (page == PG_SONG) song_sel = (uint32_t)clampi((int32_t)song_sel + e, 0, NSONG - 1);
+            else if (page == PG_GENIE) { gn_focus = (uint32_t)clampi((int32_t)gn_focus + e, 0, GENIE_ROWS - 1); gn_intro = 0; gn_res = GR_NONE; }
             else if (page < NSOUNDPG) page = (uint32_t)clampi((int32_t)page + e, 0, NSOUNDPG - 1);
         }
         if ((e = fm1_enc_take(ENC_PRESETS)) != 0) {
-            if (page == PG_GROOVE && g_track >= M_HEX) { track_preset(g_track - M_HEX, e); g_dirty = 1; }
+            if (page == PG_SONG) song_sel = (uint32_t)clampi((int32_t)song_sel + e, 0, NSONG - 1);
+            else if (page == PG_GROOVE && g_track >= M_HEX) { track_preset(g_track - M_HEX, e); g_dirty = 1; }
             else if (page == PG_GROOVE) {
                 fs_groove_kit((uint32_t)(((int32_t)fs_g.kit + e) % (int32_t)G_NKIT + (int32_t)G_NKIT));
                 say("KIT  ", FS_KIT[fs_g.kit].name);
@@ -1096,11 +1191,13 @@ static void app_main(void)
         if ((e = fm1_enc_take(ENC_ALGORITHM)) != 0) {
             if (page == PG_GROOVE || page == PG_GENIE) g_track = (uint32_t)clampi((int32_t)g_track + e, 0, G_NT - 1);
             else if (page == PG_FX) fx_focus = (uint32_t)clampi((int32_t)fx_focus + e, 0, FX_N - 1);
+            else if (page == PG_SONG) {}
             else { set.scale = (uint8_t)(((int32_t)set.scale + e) % (int32_t)NSCALE + (int32_t)NSCALE) % NSCALE; chg = 1; }
         }
         for (k = 0; k < 4u; k++) {
             if ((e = fm1_enc_take(ENC_KNOB1 + k)) == 0) continue;
             if (page == PG_GENIE) { gn_turn(gn_focus, e); gn_intro = 0; gn_res = GR_NONE; continue; }
+            if (page == PG_SONG) continue;       /* (SONGS: the knobs do nothing) */
             if (page == PG_FX) {
                 volatile uint8_t *p = k == 0u ? &fx_x[fx_focus] : k == 1u ? &fx_y[fx_focus] : 0;
                 if (p) *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
@@ -1210,7 +1307,7 @@ static void app_main(void)
         }
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
         {
-            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
+            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | (uint32_t)(page == PG_SONG) << 31 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }
         info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13;
@@ -1228,6 +1325,9 @@ static void app_main(void)
             if (page_drawn != PG_GROOVE || gp != gp_drawn) { gp_drawn = gp; draw_gparams(); }
             if (page_drawn != PG_GROOVE || gg != page_sig) { page_sig = gg; draw_groove(fs_gstep); }
             page_drawn = PG_GROOVE;
+        } else if (page == PG_SONG) {
+            sig = song_sel | song_used << 4 | (toast_t != 0u) << 12;
+            if (page_drawn != PG_SONG || sig != page_sig) { page_drawn = PG_SONG; page_sig = sig; draw_songs(); }
         } else if (page == PG_GENIE) {
             sig = gn_focus | (uint32_t)gn_res << 5 | (uint32_t)(gn_queue_track + 1) << 9 | g_track << 12;
             { const uint8_t *gb = (const uint8_t *)&gn; for (k = 0; k < sizeof gn; k++) sig = sig * 31u + gb[k]; }
