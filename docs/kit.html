@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>~*faded_signal*~ :: user drum kit</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpolygon points='8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5' fill='%23d9935a'/%3E%3C/svg%3E">
+<style>
+body { margin: 0; padding: 18px 12px 40px; background-color: #8f9a86;
+  background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 3px);
+  font-family: Verdana, Tahoma, Geneva, sans-serif; font-size: 11px; color: #3b3a33; }
+a { color: #a8552a; text-decoration: none; border-bottom: 1px dotted #a8552a; }
+#wrap { max-width: 770px; margin: 0 auto; }
+#banner { height: 96px; border: 1px solid #4d5246; position: relative; overflow: hidden;
+  background: linear-gradient(180deg, #e9c48d 0%, #e3a26c 38%, #b98a72 58%, #6f8a86 59%, #55716f 100%); }
+#banner h1 { position: absolute; left: 22px; top: 16px; margin: 0; font: italic 34px Georgia, serif; color: #fdf3dd; letter-spacing: 2px;
+  text-shadow: 2px 2px 0 rgba(80,60,40,.35); }
+#banner .sub { position: absolute; left: 26px; top: 62px; color: #fff6e2; font-size: 10px; letter-spacing: 3px; opacity: .85; }
+#nav { background: #4d5246; padding: 3px 8px; font-size: 10px; border: 1px solid #4d5246; border-top: 0; }
+#nav a { color: #efe5c8; border: 0; margin-right: 10px; }
+.entry { background: #f6f0de; border: 1px solid #6b6f5e; margin-top: 12px; }
+.entry .date { background: #c9b48d; color: #4a3f2c; font: bold 11px Georgia, serif; padding: 3px 8px; letter-spacing: 1px; border-bottom: 1px solid #8f7c5b; }
+.entry .body { padding: 10px 14px 10px; line-height: 1.65; }
+.entry h2 { font: italic 17px Georgia, serif; color: #55716f; margin: 0 0 6px; }
+.mood { font-size: 10px; color: #6d6a58; background: #ece3c9; padding: 3px 7px; margin: 8px 0 2px; border-left: 3px solid #d9935a; }
+.pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; margin: 10px 0; }
+.pad { background: #e9e2c8; border: 1px solid #a99c79; padding: 7px 8px; display: grid; gap: 5px; min-width: 0; }
+.pad b { font: bold 13px "Courier New", monospace; color: #a8552a; letter-spacing: 2px; }
+.pad .info { font: 10px "Courier New", monospace; color: #4d5246; min-height: 13px; overflow-wrap: anywhere; }
+.pad canvas { width: 100%; height: 34px; background: #fbf7ea; border: 1px solid #c8bc9a; }
+button, label.file { font: bold 11px Verdana, sans-serif; color: #3b3a33; background: linear-gradient(#f8f1dc, #d8ccab);
+  border: 1px solid #77705a; padding: 4px 10px; cursor: pointer; display: inline-block; }
+button:hover:not([disabled]), label.file:hover { background: linear-gradient(#fff6de, #e8b48a); }
+button[disabled] { color: #9a9480; cursor: default; }
+button:focus-visible, label.file:focus-within { outline: 2px solid #a8552a; outline-offset: 1px; }
+label.file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+input[type=text] { font: 12px "Courier New", monospace; text-transform: uppercase; border: 1px solid #77705a; background: #fbf7ea; padding: 3px 5px; width: 140px; }
+#cap { height: 11px; border: 1px solid #6b6f5e; background: #fbf7ea; }
+#cap div { height: 100%; width: 0; background: #7c8a78; }
+#cap.over div { background: #a3321e; }
+#bar { height: 11px; border: 1px solid #6b6f5e; background: #fbf7ea; margin: 8px 0 4px; }
+#bar div { height: 100%; width: 0; background: repeating-linear-gradient(90deg, #d9935a 0 6px, #c27b48 6px 8px); transition: width .2s; }
+#log { font: 10px "Courier New", monospace; color: #4d5246; min-height: 14px; white-space: pre-wrap; }
+#log.err { color: #a3321e; }
+ul { margin: 4px 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+<div id="banner"><h1>user drum kit</h1><div class="sub">your own four sounds &nbsp;::&nbsp; for faded signal 2.6+</div></div>
+<div id="nav"><a href="./">install</a> <a href="manual.html">manual</a> <a href="https://github.com/AveyCole/faded-signal-fm1">source</a></div>
+
+<div class="entry"><div class="date">step one ~ pick your sounds</div><div class="body">
+  <h2>four sounds, one kit</h2>
+  Pick a sound for each drum track. WAV, MP3, OGG or anything your browser plays. They get turned into 22 kHz mono, trimmed of
+  silence, and brought up to full level. All four share about <b>3.7 seconds</b>; if they run over, the longest get shortened.
+  <div class="pads" id="pads"></div>
+  <div class="row"><span>kit name</span><input type="text" id="name" maxlength="12" value="MY KIT" aria-label="Kit name"></div>
+  <div id="cap" title="space used"><div></div></div>
+  <div class="row" style="font-size:10px;color:#6d6a58" id="capText">nothing picked yet</div>
+</div></div>
+
+<div class="entry"><div class="date">step two ~ send it to the fm-1</div><div class="body">
+  Plug the FM-1 in by USB with Faded Signal running, close anything else using it (a DAW, another tab), then press send.
+  Use Chrome or Edge on a computer, or Chrome on Android with an OTG adapter.
+  <div class="row"><button id="send" disabled>send kit to fm-1</button><button id="remove">remove kit from fm-1</button></div>
+  <div id="bar"><div></div></div>
+  <div id="log">pick at least one sound first</div>
+  <div class="mood">on the fm-1: SEQ, then turn PRESETS to the last kit. it shows your kit's name.
+  PITCH tunes it (64 is as recorded), DECAY 127 plays it all, COLOR is a filter, SHAPE adds drive.</div>
+  <ul>
+    <li>The FM-1 shows a backup screen while writing, then restarts on its own.</li>
+    <li>Your kit stays through Faded Signal updates. A new one replaces it.</li>
+    <li>Tracks with no sound play nothing in the user kit.</li>
+  </ul>
+</div></div>
+</div>
+
+<script>
+"use strict";
+const KIT_AT = 0xB7000, KIT_SECT = 40, HDR = 256, RATE = 22050;
+const CAP = Math.floor((KIT_SECT * 4096 - HDR) / 2);           // samples, all four
+const TRACKS = ["KCK", "SNR", "MTL", "PRC"];
+const TAG = [0x7D, 0x44, 0x59];                                 // the backup protocol: F0 7D 'D' 'Y'
+const sounds = [null, null, null, null];                        // Float32Array at RATE, trimmed and normalized
+let actx = null;
+const $ = id => document.getElementById(id);
+const log = (s, err) => { $("log").textContent = s; $("log").className = err ? "err" : ""; };
+const bar = f => { $("bar").firstElementChild.style.width = Math.round(f * 100) + "%"; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---- the pads
+for (let t = 0; t < 4; t++) {
+  const d = document.createElement("div"); d.className = "pad";
+  d.innerHTML = `<b>${TRACKS[t]}</b><canvas width="300" height="60"></canvas><div class="info">empty</div>
+    <div class="row"><label class="file">pick<input type="file" accept="audio/*,.wav,.aif,.aiff" id="f${t}"></label>
+    <button id="p${t}" disabled>play</button><button id="c${t}" disabled>clear</button></div>`;
+  $("pads").appendChild(d);
+  $("f" + t).addEventListener("change", e => { if (e.target.files[0]) loadSound(t, e.target.files[0]); e.target.value = ""; });
+  $("p" + t).addEventListener("click", () => play(t));
+  $("c" + t).addEventListener("click", () => { sounds[t] = null; draw(t); refresh(); });
+}
+function ctx() { if (!actx) actx = new AudioContext(); return actx; }
+async function loadSound(t, file) {
+  const info = $("pads").children[t].querySelector(".info");
+  info.textContent = "reading " + file.name + "...";
+  try {
+    const buf = await ctx().decodeAudioData(await file.arrayBuffer());
+    const n = Math.max(1, Math.ceil(buf.duration * RATE));
+    const off = new OfflineAudioContext(1, n, RATE);             // one channel: the browser mixes it down
+    const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+    let x = (await off.startRendering()).getChannelData(0);
+    let a = 0, b = x.length, pk = 0;
+    while (a < b && Math.abs(x[a]) < 0.003) a++;                 // silence before and after
+    while (b > a && Math.abs(x[b - 1]) < 0.002) b--;
+    x = x.slice(a, b);
+    for (const v of x) pk = Math.max(pk, Math.abs(v));
+    if (!x.length || pk < 1e-4) throw new Error("it is silent");
+    const g = 0.97 / pk; for (let i = 0; i < x.length; i++) x[i] *= g;
+    sounds[t] = { data: x, name: file.name };
+    draw(t); refresh();
+  } catch (e) { info.textContent = "could not read it: " + (e.message || e); }
+}
+function fitted() {                                             // the lengths that fit: the longest shortened first
+  const len = sounds.map(s => s ? s.data.length : 0);
+  let total = len.reduce((a, b) => a + b, 0);
+  if (total <= CAP) return len;
+  let lo = 0, hi = Math.max(...len);
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; (len.reduce((a, l) => a + Math.min(l, m), 0) <= CAP) ? lo = m : hi = m; }
+  return len.map(l => Math.min(l, lo));
+}
+function draw(t) {
+  const pad = $("pads").children[t], c = pad.querySelector("canvas"), g = c.getContext("2d"), s = sounds[t];
+  g.clearRect(0, 0, c.width, c.height);
+  $("p" + t).disabled = $("c" + t).disabled = !s;
+  if (!s) { pad.querySelector(".info").textContent = "empty"; return; }
+  g.fillStyle = "#c27b48";
+  const step = s.data.length / c.width;
+  for (let px = 0; px < c.width; px++) {
+    let m = 0; for (let i = Math.floor(px * step); i < Math.floor((px + 1) * step); i++) m = Math.max(m, Math.abs(s.data[i] || 0));
+    const h = Math.max(1, m * c.height); g.fillRect(px, (c.height - h) / 2, 1, h);
+  }
+}
+function refresh() {
+  const len = fitted(), used = len.reduce((a, b) => a + b, 0), raw = sounds.reduce((a, s) => a + (s ? s.data.length : 0), 0);
+  for (let t = 0; t < 4; t++) if (sounds[t]) {
+    const cut = len[t] < sounds[t].data.length;
+    $("pads").children[t].querySelector(".info").textContent =
+      `${(len[t] / RATE).toFixed(2)} s${cut ? " (shortened from " + (sounds[t].data.length / RATE).toFixed(2) + ")" : ""} · ${sounds[t].name}`;
+  }
+  $("cap").firstElementChild.style.width = Math.min(100, raw / CAP * 100) + "%";
+  $("cap").classList.toggle("over", raw > CAP);
+  $("capText").textContent = used ? `${(used / RATE).toFixed(2)} of ${(CAP / RATE).toFixed(2)} seconds used` +
+    (raw > CAP ? " · the longest sounds were shortened to fit" : "") : "nothing picked yet";
+  $("send").disabled = !used;
+  if (used) log("ready to send");
+}
+function play(t) {
+  const s = sounds[t]; if (!s) return;
+  const n = fitted()[t], b = ctx().createBuffer(1, n, RATE), d = b.getChannelData(0);
+  d.set(s.data.subarray(0, n)); fade(d);
+  const src = ctx().createBufferSource(); src.buffer = b; src.connect(ctx().destination); src.start();
+}
+function fade(d) { const f = Math.min(d.length, Math.round(RATE * 0.005)); for (let i = 0; i < f; i++) d[d.length - 1 - i] *= i / f; }
+
+// ---- the kit's image: a 256-byte header (faded signal's fs_groove.h uk_hdr_t), then 16-bit samples
+function crc32(p) { let c = 0xFFFFFFFF; for (const b of p) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; } return (c ^ 0xFFFFFFFF) >>> 0; }
+function image() {
+  const len = fitted(), total = len.reduce((a, b) => a + b, 0);
+  const img = new Uint8Array(HDR + total * 2), dv = new DataView(img.buffer);
+  let off = 0;
+  for (let t = 0; t < 4; t++) {
+    const d = new Float32Array(len[t]); if (len[t]) { d.set(sounds[t].data.subarray(0, len[t])); fade(d); }
+    for (let i = 0; i < len[t]; i++) dv.setInt16(HDR + off + i * 2, Math.max(-32767, Math.min(32767, Math.round(d[i] * 32767))), true);
+    dv.setUint32(28 + t * 16, off, true); dv.setUint32(32 + t * 16, len[t], true);
+    for (let i = 0; i < 3; i++) img[36 + t * 16 + i] = TRACKS[t].charCodeAt(i);
+    off += len[t] * 2;
+  }
+  dv.setUint32(0, 0x544B5346, true); dv.setUint16(4, 1, true); dv.setUint16(6, RATE, true);
+  dv.setUint32(8, off, true);
+  const name = ($("name").value || "USER KIT").toUpperCase().replace(/[^ -~]/g, "").slice(0, 12);
+  for (let i = 0; i < name.length; i++) img[16 + i] = name.charCodeAt(i);
+  dv.setUint32(12, crc32(img.subarray(HDR)), true);
+  return img;
+}
+
+// ---- the FM-1 over USB-MIDI (faded signal's kit_backup.h protocol)
+const PORT_RE = /fm-1|felucca|usb-midi|dinghy/i;
+function pack7(p) { const o = []; for (let i = 0; i < p.length; i += 7) { const k = Math.min(7, p.length - i); let hi = 0;
+  for (let j = 0; j < k; j++) hi |= (p[i + j] >> 7) << j; o.push(hi); for (let j = 0; j < k; j++) o.push(p[i + j] & 0x7F); } return o; }
+const addr = a => [a & 0x7F, (a >> 7) & 0x7F, (a >> 14) & 0x7F];
+async function connect() {
+  const access = await navigator.requestMIDIAccess({ sysex: true });
+  const outs = [...access.outputs.values()], base = s => s.replace(/\s+\d+$/, "");
+  for (const inp of access.inputs.values()) {
+    if (!PORT_RE.test(inp.name) || inp.state === "disconnected" || /ble|#/i.test(inp.name)) continue;
+    const out = outs.find(o => o.name === inp.name) || outs.find(o => base(o.name) === base(inp.name)) || (outs.length === 1 ? outs[0] : null);
+    if (!out) continue;
+    const lim = p => Promise.race([p, sleep(2000).then(() => { throw new Error("open timeout"); })]);
+    try { await lim(inp.open()); await lim(out.open()); } catch (_) { try { inp.close(); out.close(); } catch (e) {} continue; }
+    const q = [], waiters = [];
+    const on = e => { const d = e.data; if (d[0] !== 0xF0 || d[1] !== TAG[0] || d[2] !== TAG[1] || d[3] !== TAG[2]) return;
+      const w = waiters.shift(); w ? w(d) : q.push(d); };
+    inp.addEventListener("midimessage", on);
+    const link = {
+      async ask(msg, ms = 3000) { q.length = 0; out.send([0xF0, ...TAG, ...msg, 0xF7]);
+        if (q.length) return q.shift();
+        return new Promise(r => { const w = d => { clearTimeout(t); r(d); }; waiters.push(w);
+          const t = setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); r(null); }, ms); }); },
+      close() { inp.removeEventListener("midimessage", on); try { inp.close(); } catch (_) {} try { out.close(); } catch (_) {} } };
+    await sleep(200);
+    const h = await link.ask([0], 1500);
+    if (h && h[4] === 0) {
+      const n = h[7], regs = []; let p = 8;
+      for (let i = 0; i < n; i++, p += 4) regs.push({ at: h[p] | h[p + 1] << 7 | h[p + 2] << 14, sect: h[p + 3] });
+      let name = ""; while (p < h.length && h[p] && h[p] !== 0xF7) name += String.fromCharCode(h[p++]);
+      return { link, regs, name };
+    }
+    link.close();
+  }
+  throw new Error("no FM-1 answered. Is it plugged in by USB, running Faded Signal, and free of other apps?");
+}
+async function writeKit(img) {
+  let dev = null;
+  try {
+    log("looking for the FM-1..."); bar(0);
+    dev = await connect();
+    if (!/^FADED SIGNAL/i.test(dev.name)) throw new Error(`the FM-1 runs "${dev.name}", not Faded Signal`);
+    const reg = dev.regs.find(r => r.at === KIT_AT);
+    if (!reg) throw new Error(`${dev.name} has no kit area: install Faded Signal 2.6 or newer first`);
+    const sectors = img ? Math.ceil(img.length / 4096) : 1;
+    if (sectors > reg.sect) throw new Error("the kit is bigger than the FM-1's kit area");
+    const steps = sectors + (img ? Math.ceil(img.length / 256) : 0); let done = 0;
+    for (let s = 0; s < sectors; s++) {
+      const r = await dev.link.ask([2, ...addr(KIT_AT + s * 4096)]);
+      if (!r || r[8] !== 0) throw new Error("erasing failed at sector " + s + (r ? " (code " + r[8] + ")" : " (no answer)"));
+      bar(++done / steps); log(`erasing ${s + 1} / ${sectors}`);
+    }
+    if (img) for (let o = 0; o < img.length; o += 256) {
+      const chunk = img.subarray(o, Math.min(img.length, o + 256));
+      let r = await dev.link.ask([3, ...addr(KIT_AT + o), ...pack7(chunk)]);
+      if (!r) r = await dev.link.ask([3, ...addr(KIT_AT + o), ...pack7(chunk)]);   // (one retry: a write into erased flash is safe to repeat)
+      if (!r || r[8] !== 0) throw new Error("writing failed at byte " + o + (r ? " (code " + r[8] + ")" : " (no answer)"));
+      bar(++done / steps); if (!(o & 4095)) log(`writing ${Math.round(o / img.length * 100)}%`);
+    }
+    await dev.link.ask([4], 1500);                               // DONE: the FM-1 restarts and reads it
+    bar(1);
+    log(img ? `sent. the FM-1 is restarting with "${($("name").value || "USER KIT").toUpperCase()}": SEQ, then PRESETS to the last kit`
+            : "removed. the FM-1 is restarting without a user kit");
+  } catch (e) { log(String(e.message || e), true); }
+  finally { if (dev) dev.link.close(); }
+}
+$("send").addEventListener("click", async () => {
+  if (!navigator.requestMIDIAccess) return log("this browser has no Web MIDI: use Chrome or Edge", true);
+  $("send").disabled = $("remove").disabled = true;
+  await writeKit(image());
+  $("send").disabled = false; $("remove").disabled = false;
+});
+$("remove").addEventListener("click", async () => {
+  if (!navigator.requestMIDIAccess) return log("this browser has no Web MIDI: use Chrome or Edge", true);
+  $("send").disabled = $("remove").disabled = true;
+  await writeKit(null);
+  $("remove").disabled = false; refresh();
+});
+</script>
+</body>
+</html>

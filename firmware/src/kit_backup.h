@@ -42,6 +42,9 @@ static const bk_region_t BK_REG[] = {
     {OWNER_AT, 1u},                              /* (the owner tag: restored with the data, so the boot keeps it) */
 #endif
     {SLOTS_AT, NSLOT * SLOT_SECT},
+#ifdef KIT_AT
+    {KIT_AT, KIT_SECT},                          /* (Faded Signal: the user's sample kit) */
+#endif
 };
 #define BK_NREG (sizeof BK_REG / sizeof BK_REG[0])
 

@@ -463,6 +463,7 @@ done:
 
 static void set_load(void)
 {
+    g_uk_check();                               /* the user's sample kit, if one is in the flash */
     if (blob_load(1, &user, sizeof user) || user.ver != USER_VER) { user.ver = USER_VER; user.used = 0; }
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
         set.ver = SET_VER; set.scale = 0; set.root = 2; set.oct = 3; set.mode = 0; set.ch = 0; set.bpm = 88;
@@ -637,7 +638,7 @@ static void draw_name(uint32_t page)
         if (fs_g.preset[h]) preset_name(p, fs_g.preset[h] - 1u); else put(p, fs_g.snd_ok >> h & 1u ? "RECORDED" : "MAIN SOUND");
         n = s;
     }
-    else if (page == PG_GROOVE) { s[0] = (char)('A' + pat_cur); s[1] = 0; put(put(s + 1, "  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit */
+    else if (page == PG_GROOVE) { s[0] = (char)('A' + pat_cur); s[1] = 0; put(put(s + 1, "  "), g_kit_name(fs_g.kit)); n = s; }   /* the kit */
     else if (page == PG_GENIE) { put(put(s, "GENIE  "), G_TNAME[g_track]); n = s; }
     else if (page == PG_SONG) { put(s, "SONGS"); n = s; }
     strip_text(24, 34, text_w(&FONT_L, n) <= 236 ? &FONT_L : &FONT_S, n, toast_t ? C_ACC : page == PG_GROOVE ? C_TEAL : C_CREAM);
@@ -1426,8 +1427,8 @@ static void app_main(void)
             if (page == PG_SONG) song_sel = (uint32_t)clampi((int32_t)song_sel + e, 0, NSONG - 1);
             else if (page == PG_GROOVE && g_track >= M_HEX) { track_preset(g_track - M_HEX, e); g_dirty = 1; }
             else if (page == PG_GROOVE) {
-                fs_groove_kit((uint32_t)(((int32_t)fs_g.kit + e) % (int32_t)G_NKIT + (int32_t)G_NKIT));
-                say("KIT  ", FS_KIT[fs_g.kit].name);
+                fs_groove_kit(g_kit_step(fs_g.kit, e));
+                say("KIT  ", g_kit_name(fs_g.kit));
                 g_dirty = 1;
             } else { step_preset(e); chg = 1; }
         }

@@ -565,6 +565,7 @@ void fm1_cstart(void)
     flash_ok = FL_JEDEC_OK(smk_jedec);
 #else
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
+    fl_plain_window_init();                     /* (Faded Signal, as Felucca: the data area plain in XIP, for the user kit) */
 #endif
     ota_boot_cleanup();
     lcd_init();

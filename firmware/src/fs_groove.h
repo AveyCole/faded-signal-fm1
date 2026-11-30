@@ -15,7 +15,8 @@
 #define G_NS 64u                                /* steps: 4 pages of 16 */
 #define G_PS 16u                                /* a page's */
 #define G_CHORD_MAX 5u                          /* a played chord's notes (the FM-1 has 8 voices) */
-#define G_NKIT 14u
+#define G_NKIT 15u                              /* the 15th: the user's samples (when a kit is in the flash) */
+#define G_KIT_USER 14u
 #define G_VER 3u                                /* 2: 64 steps, HEX / CHORD sounds of their own; 3: the FM lane */
 enum { G_PITCH, G_DECAY, G_COLOR, G_SHAPE, G_VOL, G_PAN, G_NPARAM };
 enum { M_KICK, M_SNARE, M_METAL, M_PERC, M_HEX, M_CHORD, M_FM };   /* M_FM: a second HEX, its own sound (FM's) */
@@ -171,7 +172,59 @@ static const fs_kit_t FS_KIT[G_NKIT] = {
      65536, 65536, 15, 0, 500},
     {"DREAMY", {{25, 90, 30, 30, 105, 64}, {40, 110, 85, 15, 70, 58}, {55, 90, 30, 110, 40, 84}, {45, 90, 60, 50, 65, 42}},
      85197, 65536, 13, 0, 1500},
+    /* (v2.6) the user's: PITCH as recorded at 64, DECAY 127 the whole sample, COLOR open, SHAPE no drive */
+    {"USER KIT", {{64, 127, 127, 0, 112, 64}, {64, 127, 127, 0, 100, 64}, {64, 127, 127, 0, 80, 64}, {64, 127, 127, 0, 85, 64}},
+     65536, 65536, 16, 0, 0},
 };
+/* ---- the user's sample kit: KIT_AT in the flash (the kit page on the flasher site writes it over USB, the backup
+ * protocol's regions), read where it is through the plain XIP window. A 256-byte header, then 16-bit mono samples */
+#define UK_MAGIC 0x544B5346u                    /* "FSKT" */
+#define UK_HDR 256u
+typedef struct { uint32_t off, len; char name[8]; } uk_smp_t;   /* off: bytes after the header; len: samples */
+typedef struct { uint32_t magic; uint16_t ver, rate; uint32_t data_len, crc; char name[12]; uk_smp_t s[4]; } uk_hdr_t;
+#ifndef KIT_SECT
+#define KIT_SECT 0u                             /* (a board without the area: no user kit) */
+#endif
+#ifdef DINGHY_HOST
+static uint8_t host_ukit[KIT_SECT ? KIT_SECT * 0x1000u : 4u];   /* (the host's flash: its tests write it) */
+#define UK_PTR ((const uint8_t *)host_ukit)
+#elif defined(KIT_AT)
+#define UK_PTR fm1_xip_ptr(KIT_AT)
+#else
+#define UK_PTR ((const uint8_t *)0)                 /* (no kit area: g_uk_check stops first) */
+#endif
+static uint8_t g_uk_ok;
+static uk_hdr_t g_uk;
+static char g_uk_name[13];
+static void g_uk_check(void)                     /* at power-on: a kit whole and ours, or none */
+{
+    const uint8_t *p = UK_PTR;
+    uint32_t i, c = 0xFFFFFFFFu, k;
+    g_uk_ok = 0;
+    if (!KIT_SECT) return;
+    for (i = 0; i < sizeof g_uk; i++) ((uint8_t *)&g_uk)[i] = p[i];
+    if (g_uk.magic != UK_MAGIC || g_uk.ver != 1u || (g_uk.rate != 22050u && g_uk.rate != 44100u && g_uk.rate != 11025u) ||
+        g_uk.data_len > KIT_SECT * 0x1000u - UK_HDR || (g_uk.data_len & 1u))
+        return;
+    for (i = 0; i < 4u; i++)
+        if ((g_uk.s[i].off & 1u) || g_uk.s[i].off > g_uk.data_len || g_uk.s[i].len > (g_uk.data_len - g_uk.s[i].off) / 2u) return;
+    for (i = 0; i < g_uk.data_len; i++) {
+        c ^= p[UK_HDR + i];
+        for (k = 0; k < 8u; k++) c = c & 1u ? (c >> 1) ^ 0xEDB88320u : c >> 1;
+    }
+    if (~c != g_uk.crc) return;
+    for (i = 0; i < 12u && g_uk.name[i] >= ' ' && g_uk.name[i] < 127; i++) g_uk_name[i] = g_uk.name[i];
+    g_uk_name[i] = 0;
+    if (!i) { const char *d = "USER KIT"; for (i = 0; d[i]; i++) g_uk_name[i] = d[i]; g_uk_name[i] = 0; }
+    g_uk_ok = 1;
+}
+static const char *g_kit_name(uint32_t k) { k %= G_NKIT; return k == G_KIT_USER && g_uk_ok ? g_uk_name : FS_KIT[k].name; }
+static uint32_t g_kit_step(uint32_t k, int32_t e)   /* PRESETS on GROOVE: the next kit (the user's only when there is one) */
+{
+    uint32_t n = g_uk_ok ? G_NKIT : G_NKIT - 1u;
+    if (k >= n) k = 0;
+    return (uint32_t)(((int32_t)k + e) % (int32_t)n + (int32_t)n) % n;
+}
 static void fs_groove_kit(uint32_t k)            /* the kit's drum sounds */
 {
     uint32_t t, j;
@@ -320,7 +373,9 @@ typedef struct {
     int32_t env, emul, env2, emul2, penv, pmul; /* Q24 */
     uint32_t ph[6], inc[6], ratio;
     int32_t sweep, drive, mix, idx, a1, z1, z2, gl, gr;   /* Q16 */
+    const int16_t *smp;                         /* the user kit's: its sample (ph[0] where, ph[1] the fraction) */
 } fs_dv_t;
+#define G_DV_SMP 4u
 static fs_dv_t g_dv[4];
 /* exp(-6.9 / samples), Q24 (1 - 6.9 / samples: within 0.6 % for the times here) */
 static int32_t fs_ecoef(uint32_t samples) { if (samples < 64u) samples = 64u; return 16777216 - (int32_t)(115762790u / samples); }
@@ -343,6 +398,24 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
     int32_t drift, vol, c, s;
     uint32_t dec, i;
     g_params(t, st, p);                          /* the track's, with the step's locks: before anything reads p */
+    if (fs_g.kit == G_KIT_USER && g_uk_ok && g_uk.s[t].len > 1u) {   /* the user's sample */
+        uint32_t base = (uint32_t)(((uint64_t)g_uk.rate << 16) / 44100u), c1 = (uint32_t)p[G_COLOR] + 1u;
+        vol = mul16((int32_t)(p[G_VOL] * p[G_VOL]) * 4, g_xvel);
+        v->on = 0;
+        v->type = G_DV_SMP; v->age = 0;
+        v->smp = (const int16_t *)(const void *)(UK_PTR + UK_HDR + g_uk.s[t].off);
+        v->inc[1] = g_uk.s[t].len;
+        v->inc[0] = (uint32_t)(((uint64_t)base * (uint32_t)pitch_q16(((int32_t)p[G_PITCH] - 64) * 1536)) >> 16);   /* +-2 octaves */
+        v->ph[0] = 0; v->ph[1] = 0;
+        v->env = 1 << 24;
+        v->emul = p[G_DECAY] >= 127u ? 1 << 24 : fs_ecoef(FS_DECAY_SAMP[p[G_DECAY]]);
+        v->a1 = (int32_t)(c1 * c1 * 4u > 65536u ? 65536u : c1 * c1 * 4u);   /* COLOR: a one-pole, open at 127 */
+        v->drive = ONE + p[G_SHAPE] * 1548;      /* SHAPE: up to 4x into the soft clip */
+        v->z1 = 0;
+        v->gl = mul16(vol, FS_PAN[p[G_PAN]]); v->gr = mul16(vol, FS_PAN[127u - p[G_PAN]]);
+        v->on = 1;
+        return;
+    }
     drift = ONE + mul16(fs_noise(), kit->det);
     vol = mul16((int32_t)(p[G_VOL] * p[G_VOL]) * 4, g_xvel);   /* (x VELO) */
     c = p[G_COLOR] * 516; s = p[G_SHAPE] * 516;  /* 0..1, Q16 */
@@ -385,6 +458,18 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
 static int32_t g_tick(fs_dv_t *v)
 {
     int32_t out, e8 = v->env >> 8;              /* Q16 */
+    if (v->type == G_DV_SMP) {                  /* the user's sample, read in the flash, interpolated */
+        uint32_t i = v->ph[0];
+        int32_t a, b, x;
+        if (i + 1u >= v->inc[1] || v->env < 5033) { v->on = 0; return 0; }
+        a = v->smp[i]; b = v->smp[i + 1u];
+        x = (a + (int32_t)(((int64_t)(b - a) * (int32_t)v->ph[1]) >> 16)) << 1;   /* Q16 */
+        v->ph[1] += v->inc[0]; v->ph[0] += v->ph[1] >> 16; v->ph[1] &= 0xFFFFu;
+        v->z1 += mul16(v->a1, x - v->z1); x = v->z1;
+        if (v->drive > ONE) x = fs_softclip(mul16(x, v->drive));
+        v->env = dec24(v->env, v->emul);
+        return mul16(x, e8);
+    }
     if (v->type == M_KICK) {
         uint32_t inc = v->inc[0] + g_scale(v->inc[0], mul16(v->sweep, v->penv >> 8));
         v->penv = dec24(v->penv, v->pmul);
