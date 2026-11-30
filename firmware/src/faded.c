@@ -735,41 +735,52 @@ static void draw_fx(void)
 
 /* ---- the MIXER page (EDIT): the six tracks' levels, the keys' level, the swing */
 static uint32_t mix_bank;
-static const char *const MIX_NAME[2][4] = {{"KCK", "SNR", "MTL", "PRC"}, {"HEX", "CHD", "LIV", "SWG"}};
-static uint32_t mix_get(uint32_t b, uint32_t c)
+/* nine faders: the seven tracks' volumes, the keys' level, the swing; the knobs turn four at a time (SEL: the next four) */
+#define MIX_N 9u
+#define MIX_BANKS 3u
+static const char *const MIX_NAME[MIX_N] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM", "LIV", "SWG"};
+static const char *const MIX_LONG[MIX_N] = {"KICK", "SNARE", "METAL", "PERC", "HEX", "CHORD", "FM", "LIVE KEYS", "SWING"};
+static uint32_t mix_get(uint32_t i)
 {
-    if (b == 0u) return fs_g.prm[c][G_VOL];
-    if (c < 2u) return fs_g.prm[M_HEX + c][G_VOL];
-    if (c == 2u) return set.live;
-    return fs_g.swing;
+    if (i < G_NT) return fs_g.prm[i][G_VOL];
+    return i == G_NT ? set.live : fs_g.swing;
+}
+static int32_t clampi(int32_t v, int32_t lo, int32_t hi);
+static uint32_t mix_set(uint32_t i, int32_t e)   /* -> 1: the settings changed (LIVE) */
+{
+    if (i < G_NT) { fs_g.prm[i][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[i][G_VOL] + e * 2, 0, 127); return 0; }
+    if (i == G_NT) { set.live = (uint8_t)clampi((int32_t)set.live + e * 2, 0, 127); return 1; }
+    fs_g.swing = (uint8_t)clampi((int32_t)fs_g.swing + e, 50, 75);
+    return 0;
 }
 static uint32_t mix_knob, mix_knob_t;            /* the knob turned last (+ 1), and when: its label at the bottom */
 static void draw_mix_body(void)
 {
-    uint32_t b, c;
+    uint32_t i;
     char s[40];
     cv_text((240 - text_w(&FONT_S, "MIXER")) / 2, 0, &FONT_S, "MIXER", C_ACC);
-    for (b = 0; b < 2u; b++)
-        for (c = 0; c < 4u; c++) {               /* eight faders: the bank the knobs turn lit, its knob numbers */
-            int32_t x = 4 + (int32_t)(b * 4u + c) * 29, top = 22, h = 66;
-            uint32_t v = mix_get(b, c), sw = b == 1u && c == 3u, on = b == mix_bank;
-            uint32_t fill = sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;
-            uint32_t hot = on && mix_knob == c + 1u;
-            cv_rect(x + 8, top, 10, h, C_BAR);
-            cv_rect(x + 8, top + h - (int32_t)fill, 10, (int32_t)fill, hot ? C_ACC : on ? C_TEAL : C_FAINT);
-            cv_text(x + (26 - text_w(&FONT_S, MIX_NAME[b][c])) / 2, top + h + 2, &FONT_S, MIX_NAME[b][c], hot ? C_ACC : on ? C_CREAM : C_FAINT);
-            put_u(s, v);
-            cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 20, &FONT_S, s, on ? C_CREAM : C_FAINT);
-            if (on) { put_u(put(s, "K"), c + 1u); cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 38, &FONT_S, s, hot ? C_ACC : C_TEAL); }
-        }
+    for (i = 0; i < MIX_N; i++) {                /* nine faders: the four the knobs turn lit, their knob numbers */
+        int32_t x = 3 + (int32_t)i * 26, top = 22, h = 66;
+        uint32_t v = mix_get(i), sw = i == MIX_N - 1u, on = i / 4u == mix_bank, c = i % 4u;
+        uint32_t fill = sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;
+        uint32_t hot = on && mix_knob == c + 1u;
+        cv_rect(x + 8, top, 10, h, C_BAR);
+        cv_rect(x + 8, top + h - (int32_t)fill, 10, (int32_t)fill, hot ? C_ACC : on ? C_TEAL : C_FAINT);
+        cv_text(x + (26 - text_w(&FONT_S, MIX_NAME[i])) / 2, top + h + 2, &FONT_S, MIX_NAME[i], hot ? C_ACC : on ? C_CREAM : C_FAINT);
+        put_u(s, v);
+        cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 20, &FONT_S, s, on ? C_CREAM : C_FAINT);
+        if (on) { put_u(put(s, "K"), c + 1u); cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 38, &FONT_S, s, hot ? C_ACC : C_TEAL); }
+    }
     if (mix_knob) {                              /* the knob being turned, by name */
-        static const char *const LONG[2][4] = {{"KICK", "SNARE", "METAL", "PERC"}, {"HEX", "CHORD", "LIVE KEYS", "SWING"}};
+        uint32_t fi = mix_bank * 4u + mix_knob - 1u;
+        if (fi >= MIX_N) fi = MIX_N - 1u;
         char *p = put_u(put(s, "KNOB "), mix_knob);
-        p = put(p, "  "); p = put(p, LONG[mix_bank][mix_knob - 1u]); p = put(p, "  ");
-        put_u(p, mix_get(mix_bank, mix_knob - 1u));
+        p = put(p, "  "); p = put(p, MIX_LONG[fi]); p = put(p, "  ");
+        put_u(p, mix_get(fi));
         cv_text((240 - text_w(&FONT_S, s)) / 2, 134, &FONT_S, s, C_ACC);
     } else {
-        const char *h = mix_bank ? "SEL: BACK TO THE DRUMS" : "SEL: HEX CHORD LIVE SWING";
+        static const char *const HINT[MIX_BANKS] = {"SEL: HEX CHORD FM LIVE", "SEL: SWING", "SEL: BACK TO THE DRUMS"};
+        const char *h = HINT[mix_bank % MIX_BANKS];
         cv_text((240 - text_w(&FONT_S, h)) / 2, 134, &FONT_S, h, C_FAINT);
     }
 }
@@ -909,7 +920,8 @@ static void app_main(void)
         if (b & (1u << BTN_SEL)) {
             if (page == PG_GROOVE) g_bank = (g_bank + 1u) % 3u;   /* GROOVE: the knobs' next four (the third: SPEED) */
             else if (page == PG_FX) { fx_latch ^= 1u; if (!fx_latch) fx_on = 0; }
-            else if (page == PG_MIX) mix_bank ^= 1u;
+            else if (page == PG_MIX) { mix_bank = (mix_bank + 1u) % MIX_BANKS; mix_knob = 0; }   /* (the label: the old set's knob)
+                                                  */
             else { set.mode ^= 1u; chg = 1; }
         }
         if (b & (1u << BTN_PLAY)) fs_play ^= 1u;  /* the groove, from any page */
@@ -973,11 +985,9 @@ static void app_main(void)
                 continue;
             }
             if (page == PG_MIX) {
+                if (mix_bank * 4u + k >= MIX_N) continue;   /* (the last set: one fader) */
                 mix_knob = k + 1u; mix_knob_t = fm1_ms;
-                if (mix_bank == 0u) fs_g.prm[k][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[k][G_VOL] + e * 2, 0, 127);
-                else if (k < 2u) fs_g.prm[M_HEX + k][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[M_HEX + k][G_VOL] + e * 2, 0, 127);
-                else if (k == 2u) { set.live = (uint8_t)clampi((int32_t)set.live + e * 2, 0, 127); chg = 1; }
-                else fs_g.swing = (uint8_t)clampi((int32_t)fs_g.swing + e, 50, 75);
+                if (mix_set(mix_bank * 4u + k, e)) chg = 1;
                 g_dirty = 1;
                 continue;
             }
@@ -1047,7 +1057,7 @@ static void app_main(void)
         fm1_led_key(BTN_ARP, set.arp);
         fm1_led_key(BTN_OCT_DOWN, page == PG_GROOVE ? g_view > 0u : set.oct < 3u);
         fm1_led_key(BTN_OCT_UP, page == PG_GROOVE ? g_view < 3u : set.oct > 3u);
-        fm1_led_key(BTN_SEL, page == PG_GROOVE ? g_bank != 0u : page == PG_FX ? fx_latch : page == PG_MIX ? mix_bank : set.mode);
+        fm1_led_key(BTN_SEL, page == PG_GROOVE ? g_bank != 0u : page == PG_FX ? fx_latch : page == PG_MIX ? mix_bank != 0u : set.mode);
         fm1_led_key(BTN_EDIT, page == PG_MIX);
         fm1_led_key(BTN_LFO, page == PG_FILTER);
         fm1_led_key(BTN_ENV, page == PG_ENV);
@@ -1097,7 +1107,7 @@ static void app_main(void)
         } else if (page == PG_MIX) {
             if (mix_knob && fm1_ms - mix_knob_t > 2000u) mix_knob = 0;   /* (the label fades after 2 s) */
             sig = mix_bank | (uint32_t)set.live << 1 | (uint32_t)fs_g.swing << 8 | mix_knob << 16;
-            for (k = 0; k < G_NT; k++) sig = sig * 31u + fs_g.prm[k][G_VOL];
+            for (k = 0; k < G_NT; k++) sig = sig * 31u + fs_g.prm[k][G_VOL];   /* (all seven) */
             if (page_drawn != PG_MIX || sig != page_sig) { page_drawn = PG_MIX; page_sig = sig; draw_mix(); }
         } else {
             sig = page | (uint32_t)set.bpm << 4 | (uint32_t)set.ch << 12 | (uint32_t)set.root << 17;
