@@ -112,9 +112,11 @@ const FM1 = (() => {
       link.close();
     }
     return null; }
+  let onWait = null;
   async function waitFor(want, secs) { const end = Date.now() + secs * 1000;
     while (Date.now() < end) {
       try { await init(); } catch (_) {}   // the FM-1 re-enumerates (as "... Update"): get a fresh port list
+      if (onWait) onWait([...access.inputs.values()].map(i => i.name + (i.state === "disconnected" ? " (gone)" : "")).join(", ") || "none");
       const d = await find(want); if (d) return d; await sleep(1000); } return null; }
   async function serve(link, image, finish, idle, progress) {
     let served = 0, last = Date.now();
@@ -142,8 +144,8 @@ const FM1 = (() => {
       dev.link.close();
       if (!r.finished) throw new Error("the FM-1 stopped answering; nothing was written");
       step("switching to update mode…"); await sleep(3000);
-      step("switching to update mode… (windows can take a minute to notice it, hang on)");
-      ota = await waitFor(i => i.loader, 120);
+      ota = await waitFor(i => i.loader, 10);
+      if (!ota) { step("now unplug the fm-1's usb cable and plug it back in. it carries on by itself"); ota = await waitFor(i => i.loader, 120); }
       if (!ota) throw new Error("the update loader did not appear. Replug the USB cable and press connect, then install again");
     }
     step("writing", 0);
@@ -159,5 +161,5 @@ const FM1 = (() => {
     if (back.id.text !== product) throw new Error(`written, but the FM-1 reports ${back.id.text}`);
     return back.id.text; }
 
-  return { init, find, install, loadPackage };
+  return { init, find, install, loadPackage, set onWait(f) { onWait = f; } };
 })();
