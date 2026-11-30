@@ -307,6 +307,160 @@ static void set_check(void)
     if (set.live > 127u) set.live = 100;
     for (k = 0; k < P_NPARAM; k++) if (set.p[k] > 127u) set.p[k] = 64;
 }
+/* ---- patterns: A-D, each all of the groove (steps, notes, locks, step settings, kit, mixer, swing, the lanes'
+ * sounds); the tempo and the keys' sound are the song's. The one playing lives in fs_g / fs_lk / fs_stx, the others in
+ * pat[]. A change waits for the pattern's end while playing (GROOVE's fifth knob set: PATTERN, CHAIN, REPEAT) */
+#define NPAT 4u
+typedef struct { fs_groove_t g; uint8_t lk[G_NT][G_NS][G_NLK]; uint8_t stx[sizeof fs_stx]; } pat_t;
+static pat_t pat[NPAT];
+static volatile uint8_t pat_cur, pat_used = 1u, pat_chain, pat_rep = 1u, pat_loops, pat_lock, pat_moved;
+static volatile int8_t pat_next = -1;
+static uint8_t pat_dirty;
+static void pat_store(uint32_t i)
+{
+    pat[i].g = fs_g;
+    memcpy(pat[i].lk, fs_lk, sizeof fs_lk);
+    fs_stx.magic = FS_ST_MAGIC;
+    memcpy(pat[i].stx, &fs_stx, sizeof fs_stx);
+}
+static void pat_fetch(uint32_t i)
+{
+    fs_g = pat[i].g;
+    memcpy(fs_lk, pat[i].lk, sizeof fs_lk);
+    memcpy(&fs_stx, pat[i].stx, sizeof fs_stx);
+}
+static void pat_switch(uint32_t nx)              /* (the ISR, or the main loop with it held off) */
+{
+    pat_store(pat_cur);
+    if (!(pat_used >> nx & 1u)) { pat[nx] = pat[pat_cur]; pat_used |= (uint8_t)(1u << nx); }   /* a new one: a copy */
+    pat_fetch(nx);
+    pat_cur = (uint8_t)nx; pat_loops = 0; pat_moved = 1;
+}
+static int g_pat_end(void)
+{
+    uint32_t nx;
+    if (pat_lock) return 0;
+    if (pat_next >= 0) { nx = (uint32_t)pat_next; pat_next = -1; }
+    else if (pat_chain) {                        /* CHAIN: A to the chain's last, each REPEAT times, round again */
+        if (++pat_loops < pat_rep) return 0;
+        nx = pat_cur >= pat_chain ? 0u : pat_cur + 1u;
+    } else return 0;
+    if (nx == pat_cur) { pat_loops = 0; return 0; }
+    pat_switch(nx);
+    return 1;
+}
+static void pat_pick(uint32_t nx)                /* PATTERN turned: now when stopped, at the pattern's end when playing */
+{
+    if (fs_play) { pat_next = nx == pat_cur ? (int8_t)-1 : (int8_t)nx; return; }
+    fm1_irq_off(); pat_switch(nx); pat_next = -1; fm1_irq_on();
+}
+
+/* ---- packing: the locks and step settings are mostly zeros. A control byte c < 128: the next c + 1 bytes as they
+ * are; c >= 128: c - 126 zeros (2..129) */
+static void (*pk_sink)(uint8_t);
+static uint8_t pk_lit[128];
+static uint32_t pk_nl, pk_nz;
+static void pk_flush_lit(void) { uint32_t i; if (!pk_nl) return; pk_sink((uint8_t)(pk_nl - 1u)); for (i = 0; i < pk_nl; i++) pk_sink(pk_lit[i]); pk_nl = 0; }
+static void pk_flush_z(void)
+{
+    while (pk_nz) {
+        if (pk_nz == 1u) { pk_lit[pk_nl++] = 0; pk_nz = 0; if (pk_nl == 128u) pk_flush_lit(); }
+        else { uint32_t r = pk_nz > 129u ? 129u : pk_nz; pk_flush_lit(); pk_sink((uint8_t)(r + 126u)); pk_nz -= r; }
+    }
+}
+static void pk_bytes(const void *p, uint32_t n)
+{
+    const uint8_t *q = (const uint8_t *)p;
+    while (n--) {
+        uint8_t b = *q++;
+        if (!b) { pk_nz++; continue; }
+        pk_flush_z();
+        pk_lit[pk_nl++] = b;
+        if (pk_nl == 128u) pk_flush_lit();
+    }
+}
+static void pk_end(void) { pk_flush_z(); pk_flush_lit(); }   /* (each part ends whole: a reader may stop there) */
+static uint8_t *uk_dst[NPAT];
+static uint32_t uk_len[NPAT], uk_n, uk_k, uk_pos, uk_lit;
+static int uk_bad;
+static void uk_to(uint8_t *const *d, const uint32_t *len, uint32_t n)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) { uk_dst[i] = d[i]; uk_len[i] = len[i]; }
+    uk_n = n; uk_k = 0; uk_pos = 0; uk_lit = 0; uk_bad = 0;
+}
+static int uk_full(void) { while (uk_k < uk_n && uk_pos >= uk_len[uk_k]) { uk_k++; uk_pos = 0; } return uk_k >= uk_n && !uk_lit; }
+static void uk_out(uint8_t b) { if (uk_full()) { uk_bad = 1; return; } uk_dst[uk_k][uk_pos++] = b; }
+static void uk_in(uint8_t c)
+{
+    if (uk_lit) { uk_out(c); uk_lit--; return; }
+    if (c < 128u) uk_lit = c + 1u;
+    else { uint32_t z = c - 126u; while (z--) uk_out(0); }
+}
+static int (*uk_src)(void);                      /* the next packed byte, -1 at the end */
+static int uk_run(void)                          /* until the targets are full: 0 done */
+{
+    while (!uk_full()) { int c = uk_src(); if (c < 0 || uk_bad) return -1; uk_in((uint8_t)c); }
+    return uk_bad ? -1 : 0;
+}
+
+/* the patterns not playing, over a power-off: blobs 6 and 7, packed (a bank too full for them is not kept) */
+#define PB_MAGIC 0x42505346u                    /* "FSPB" */
+typedef struct { uint8_t cur, used, chain, rep; } pat_hdr_t;
+static uint8_t pb_buf[SECTOR_MAX];
+static uint32_t pb_n, pb_part;
+static int pb_bad;
+static void pb_sink(uint8_t b)
+{
+    if (pb_bad) return;
+    if (pb_n == SECTOR_MAX) {
+        if (pb_part) { pb_bad = 1; return; }
+        pb_buf[4] = 2;                           /* (two parts) */
+        if (blob_save(6, pb_buf, SECTOR_MAX)) { pb_bad = 1; return; }
+        pb_part = 1; pb_n = 0;
+    }
+    pb_buf[pb_n++] = b;
+}
+static int pat_bank_save(void)
+{
+    pat_hdr_t h = {pat_cur, pat_used, pat_chain, pat_rep};
+    uint32_t i, m = PB_MAGIC;
+    memcpy(pb_buf, &m, 4); pb_buf[4] = 1; pb_buf[5] = pb_buf[6] = pb_buf[7] = 0;
+    pb_n = 8; pb_part = 0; pb_bad = 0; pk_sink = pb_sink; pk_nl = pk_nz = 0;
+    pk_bytes(&h, sizeof h); pk_end();
+    for (i = 0; i < NPAT; i++) if (i != pat_cur && (pat_used >> i & 1u)) { pk_bytes(&pat[i], sizeof pat[i]); pk_end(); }
+    if (pb_bad) return -1;
+    while (pb_n < SECTOR_MAX) pb_buf[pb_n++] = 0;
+    return blob_save(pb_part ? 7u : 6u, pb_buf, SECTOR_MAX);
+}
+static uint32_t pr_n, pr_parts, pr_part;
+static int pb_src(void)
+{
+    if (pr_n == SECTOR_MAX) {
+        if (pr_part + 1u >= pr_parts || blob_load(7, pb_buf, SECTOR_MAX)) return -1;
+        pr_part++; pr_n = 0;
+    }
+    return pb_buf[pr_n++];
+}
+static void pat_bank_load(void)                  /* at power-on, after the groove: the others, or A alone */
+{
+    pat_hdr_t h;
+    uint8_t *d[NPAT]; uint32_t len[NPAT], n = 0, i, m;
+    pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1;
+    if (blob_load(6, pb_buf, SECTOR_MAX)) goto done;
+    memcpy(&m, pb_buf, 4);
+    if (m != PB_MAGIC || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
+    pr_parts = pb_buf[4]; pr_part = 0; pr_n = 8; uk_src = pb_src;
+    d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
+    if (uk_run() || h.cur >= NPAT || !(h.used >> h.cur & 1u) || h.chain >= NPAT || h.rep < 1u || h.rep > 8u) goto done;
+    for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) { d[n] = (uint8_t *)&pat[i]; len[n++] = sizeof pat[i]; }
+    uk_to(d, len, n);
+    if (n && uk_run()) goto done;
+    pat_cur = h.cur; pat_used = h.used; pat_chain = h.chain; pat_rep = h.rep;
+done:
+    pat_store(pat_cur);
+}
+
 static void set_load(void)
 {
     if (blob_load(1, &user, sizeof user) || user.ver != USER_VER) { user.ver = USER_VER; user.used = 0; }
@@ -353,6 +507,7 @@ static void set_load(void)
     if (blob_load(5, &fs_stx, sizeof fs_stx) || fs_stx.magic != FS_ST_MAGIC) fs_stx_clear();   /* the step settings: blob 5 */
     fs_stx_check();
     preset_refind();
+    pat_bank_load();
 }
 static void set_apply(void)                      /* the settings into the sound */
 {
@@ -482,7 +637,7 @@ static void draw_name(uint32_t page)
         if (fs_g.preset[h]) preset_name(p, fs_g.preset[h] - 1u); else put(p, fs_g.snd_ok >> h & 1u ? "RECORDED" : "MAIN SOUND");
         n = s;
     }
-    else if (page == PG_GROOVE) { put(put(s, "KIT  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit */
+    else if (page == PG_GROOVE) { s[0] = (char)('A' + pat_cur); s[1] = 0; put(put(s + 1, "  "), FS_KIT[fs_g.kit % G_NKIT].name); n = s; }   /* the kit */
     else if (page == PG_GENIE) { put(put(s, "GENIE  "), G_TNAME[g_track]); n = s; }
     else if (page == PG_SONG) { put(s, "SONGS"); n = s; }
     strip_text(24, 34, text_w(&FONT_L, n) <= 236 ? &FONT_L : &FONT_S, n, toast_t ? C_ACC : page == PG_GROOVE ? C_TEAL : C_CREAM);
@@ -639,8 +794,8 @@ static void rec_off(uint32_t note)
 
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM"};
-static const char *const G_PNAME[4][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
-                                          {"SPEED", "", "", ""}};
+static const char *const G_PNAME[5][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
+                                          {"SPEED", "", "", ""}, {"PATTERN", "CHAIN", "REPEAT", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
@@ -712,6 +867,12 @@ static void draw_gparams(void)
                 else if (c == 2u) { int32_t nd = fs_stx.nud[g_track][hs]; if (nd < 0) { s[0] = '-'; put_u(s + 1, (uint32_t)-nd); } else if (nd) { s[0] = '+'; put_u(s + 1, (uint32_t)nd); } else put(s, "0"); v = (uint32_t)(nd + 11) * 127u / 22u; }
                 else { x = fs_stx.rat[g_track][hs]; put_u(s, x < 2u ? 1u : x); v = (x < 2u ? 1u : x) * 127u / 4u; }
             }
+        } else if (g_bank == 4u) {               /* the patterns */
+            static const char *const CH[NPAT] = {"OFF", "A-B", "A-C", "A-D"};
+            if (c == 0u) { s[0] = (char)('A' + pat_cur); s[1] = 0; if (pat_next >= 0) { s[1] = '>'; s[2] = (char)('A' + pat_next); s[3] = 0; } v = pat_cur * 127u / (NPAT - 1u); }
+            else if (c == 1u) { put(s, CH[pat_chain]); v = pat_chain * 127u / (NPAT - 1u); }
+            else if (c == 2u) { put(put_u(s, pat_rep), "X"); v = pat_rep * 127u / 8u; }
+            else continue;
         } else if (g_bank == 3u) {               /* the lane's speed */
             if (c) continue;
             put(s, G_SPD_NAME[fs_lane.spd[g_track]]); v = (G_NSPD - 1u - fs_lane.spd[g_track]) * 127u / (G_NSPD - 1u);
@@ -956,10 +1117,11 @@ static void splash(void)
 }
 
 /* ---- songs: SAVE held opens SONGS: 8 of them in the slots (16 KiB each), all of it: the sound and the settings, the
- * groove, its p-locks, the lanes' speeds and engines. (The user's 8 sounds stay apart: a song on one plays what it
- * holds now.) Saving waits for the groove to stop: an erase stalls the sound */
+ * patterns, the chain. (The user's 8 sounds stay apart: a song on one plays what it holds now.) Saving waits for the
+ * groove to stop: an erase stalls the sound. v2.4's and v2.5's songs (one pattern) still load, as A */
 #define SONG_MAGIC 0x474E4F53u                  /* "SONG": v2.4's (no step settings) */
-#define SONG2_MAGIC 0x32474E53u                 /* "SNG2": (v2.5) with them */
+#define SONG2_MAGIC 0x32474E53u                 /* "SNG2": v2.5's (one pattern) */
+#define SONG3_MAGIC 0x33474E53u                 /* "SNG3": (v2.6) packed, the patterns */
 #define NSONG 8u
 typedef struct {
     uint32_t magic;
@@ -967,52 +1129,102 @@ typedef struct {
     fs_groove_t g;
     uint8_t lk[G_NT][G_NS][G_NLK];
 } song1_t;
-static struct { song1_t a; uint8_t stx[sizeof fs_stx]; } song;
-static int song_read(uint32_t i)                 /* 2 = a v2 song, 1 = a v2.4 one (its steps plain), 0 = none */
+typedef struct { song1_t a; uint8_t stx[sizeof fs_stx]; } song2_t;
+typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane]; pat_hdr_t p; } song3_hdr_t;
+static uint32_t song_sel, song_used, song_back;
+static int song_read(uint32_t i)                 /* 3, 2, 1: the song's kind; 0 none (only its header and crc read) */
 {
-    if (!slot_load(i, &song, sizeof song) && song.a.magic == SONG2_MAGIC) return 2;
-    if (!slot_load(i, &song.a, sizeof song.a) && song.a.magic == SONG_MAGIC) return 1;
+    int32_t n = slot_rlen(i);
+    uint32_t m = 0;
+    if (n < 4 || slot_rget(i, 0, &m, 4)) return 0;
+    if (m == SONG3_MAGIC) return 3;
+    if (m == SONG2_MAGIC && n == (int32_t)sizeof(song2_t)) return 2;
+    if (m == SONG_MAGIC && n == (int32_t)sizeof(song1_t)) return 1;
     return 0;
 }
-static uint32_t song_sel, song_used, song_back;
-static void song_scan(void)                      /* which slots hold a song (of this layout) */
+static void song_scan(void)
 {
     uint32_t i;
     song_used = 0;
     for (i = 0; i < NSONG; i++) if (song_read(i)) song_used |= 1u << i;
 }
+static uint8_t ss_buf[256];
+static uint32_t ss_n;
+static int ss_bad;
+static void ss_sink(uint8_t b) { if (ss_n == sizeof ss_buf) { if (slot_wput(ss_buf, ss_n)) ss_bad = 1; ss_n = 0; } ss_buf[ss_n++] = b; }
 static int song_save(uint32_t i)
 {
-    const uint8_t *a; uint32_t k;
-    song.a.magic = SONG2_MAGIC;
+    song3_hdr_t h;
+    uint32_t k, m = SONG3_MAGIC;
     eng_stamp();
-    a = (const uint8_t *)&set; for (k = 0; k < sizeof set; k++) song.a.setb[k] = a[k];
-    a = (const uint8_t *)&eng; for (k = 0; k < sizeof eng; k++) song.a.engb[k] = a[k];
-    a = (const uint8_t *)&fs_lane; for (k = 0; k < sizeof fs_lane; k++) song.a.laneb[k] = a[k];
-    song.a.g = fs_g;
-    a = &fs_lk[0][0][0]; for (k = 0; k < sizeof song.a.lk; k++) (&song.a.lk[0][0][0])[k] = a[k];
+    memcpy(h.setb, &set, sizeof set); memcpy(h.engb, &eng, sizeof eng); memcpy(h.laneb, &fs_lane, sizeof fs_lane);
+    h.p.cur = pat_cur; h.p.used = pat_used; h.p.chain = pat_chain; h.p.rep = pat_rep;
     fs_stx.magic = FS_ST_MAGIC;
-    a = (const uint8_t *)&fs_stx; for (k = 0; k < sizeof fs_stx; k++) song.stx[k] = a[k];
-    if (slot_save(i, &song, sizeof song)) return -1;
+    if (slot_wbegin(i) || slot_wput((const uint8_t *)&m, 4)) return -1;
+    ss_n = 0; ss_bad = 0; pk_sink = ss_sink; pk_nl = pk_nz = 0;
+    pk_bytes(&h, sizeof h); pk_end();
+    for (k = 0; k < NPAT; k++) {
+        if (!(pat_used >> k & 1u)) continue;
+        if (k == pat_cur) { pk_bytes(&fs_g, sizeof fs_g); pk_bytes(fs_lk, sizeof fs_lk); pk_bytes(&fs_stx, sizeof fs_stx); }
+        else pk_bytes(&pat[k], sizeof pat[k]);
+        pk_end();
+    }
+    if (ss_n && slot_wput(ss_buf, ss_n)) ss_bad = 1;
+    if (ss_bad || slot_wend()) return -1;
     song_used |= 1u << i;
     return 0;
 }
-static int song_load(uint32_t i)                 /* (the sound picks it up at once: the copy with the audio held off) */
+static uint32_t sr_i, sr_off, sr_n, sr_len;
+static int sr_src(void)
 {
-    uint8_t *d; uint32_t k;
+    if (sr_n >= ss_n) {
+        uint32_t k;
+        if (sr_off >= sr_len) return -1;
+        k = sr_len - sr_off > sizeof ss_buf ? sizeof ss_buf : sr_len - sr_off;
+        if (slot_rget(sr_i, sr_off, ss_buf, k)) return -1;
+        sr_off += k; ss_n = k; sr_n = 0;
+    }
+    return ss_buf[sr_n++];
+}static int song_load(uint32_t i)                 /* (the sound picks it up at once: the last copy with the audio held off) */
+{
+    song3_hdr_t h;
     int v = song_read(i);
     if (!v) return -1;
-    fm1_irq_off();
-    d = (uint8_t *)&set; for (k = 0; k < sizeof set; k++) d[k] = song.a.setb[k];
-    d = (uint8_t *)&eng; for (k = 0; k < sizeof eng; k++) d[k] = song.a.engb[k];
-    d = (uint8_t *)&fs_lane; for (k = 0; k < sizeof fs_lane; k++) d[k] = song.a.laneb[k];
-    fs_g = song.a.g;
-    d = &fs_lk[0][0][0]; for (k = 0; k < sizeof song.a.lk; k++) d[k] = (&song.a.lk[0][0][0])[k];
-    if (v == 2) { d = (uint8_t *)&fs_stx; for (k = 0; k < sizeof fs_stx; k++) d[k] = song.stx[k]; fs_stx_check(); }
-    else fs_stx_clear();
+    pat_lock = 1;                                /* (no pattern change from the ISR meanwhile) */
+    if (v == 3) {
+        uint8_t *d[NPAT]; uint32_t len[NPAT], n = 0, k;
+        sr_i = i; sr_len = (uint32_t)slot_rlen(i); sr_off = 4; ss_n = 0; sr_n = 0;   /* (past the magic) */
+        uk_src = sr_src;
+        d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
+        if (uk_run() || h.p.cur >= NPAT || !(h.p.used >> h.p.cur & 1u) || h.p.chain >= NPAT || h.p.rep < 1u || h.p.rep > 8u) { pat_lock = 0; return -1; }
+        for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) { d[n] = (uint8_t *)&pat[k]; len[n++] = sizeof pat[k]; }
+        uk_to(d, len, n);
+        if (uk_run()) { pat_lock = 0; return -1; }   /* (a crc checked file: only a truncated one) */
+    } else {                                     /* one pattern (v2.4, v2.5): read into the bank's room, played as A */
+        song2_t *o = (song2_t *)(void *)pat;
+        if (slot_load(i, o, v == 2 ? sizeof(song2_t) : sizeof(song1_t))) { pat_lock = 0; return -1; }
+        fm1_irq_off();
+        memcpy(&set, o->a.setb, sizeof set); memcpy(&eng, o->a.engb, sizeof eng); memcpy(&fs_lane, o->a.laneb, sizeof fs_lane);
+        fs_g = o->a.g;
+        memcpy(fs_lk, o->a.lk, sizeof fs_lk);
+        if (v == 2) memcpy(&fs_stx, o->stx, sizeof fs_stx); else fs_stx_clear();
+        pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1; pat_loops = 0;
+        fs_stx_check(); fs_groove_check(); fs_lk_check();
+        pat_store(0);                            /* (over the room it was read into) */
+        fm1_irq_on();
+        pat_lock = 0; pat_dirty = 1;
+        set_check();
+        preset_refind();
+        return 0;
+    }    fm1_irq_off();
+    memcpy(&set, h.setb, sizeof set); memcpy(&eng, h.engb, sizeof eng); memcpy(&fs_lane, h.laneb, sizeof fs_lane);
+    pat_cur = h.p.cur; pat_used = h.p.used; pat_chain = h.p.chain; pat_rep = h.p.rep; pat_next = -1; pat_loops = 0;
+    pat_fetch(pat_cur);
+    fs_stx_check();
     fs_groove_check();
     fs_lk_check();
     fm1_irq_on();
+    pat_lock = 0; pat_dirty = 1;
     set_check();
     preset_refind();
     return 0;
@@ -1168,7 +1380,7 @@ static void app_main(void)
             if (b & (1u << BTN_OCT_UP) && set.oct < 6u) { set.oct++; chg = 1; }
         }
         if (b & (1u << BTN_SEL)) {
-            if (page == PG_GROOVE) g_bank = (g_bank + 1u) % 4u;   /* GROOVE: the knobs' next four (the third: SPEED) */
+            if (page == PG_GROOVE) g_bank = (g_bank + 1u) % 5u;   /* GROOVE: the knobs' next four (the third: SPEED) */
             else if (page == PG_FX) { fx_latch ^= 1u; if (!fx_latch) fx_on = 0; }
             else if (page == PG_MIX) { mix_bank = (mix_bank + 1u) % MIX_BANKS; mix_knob = 0; }   /* (the label: the old set's knob)
                                                   */
@@ -1275,6 +1487,11 @@ static void app_main(void)
                     else if (k == 1u) { int32_t x = fs_stx.vel[g_track][s] ? fs_stx.vel[g_track][s] : 127; x = clampi(x + e * 4, 1, 127); fs_stx.vel[g_track][s] = (uint8_t)(x == 127 ? 0 : x); }
                     else if (k == 2u) fs_stx.nud[g_track][s] = (int8_t)clampi((int32_t)fs_stx.nud[g_track][s] + e, -11, 11);
                     else { int32_t x = fs_stx.rat[g_track][s] < 2u ? 1 : fs_stx.rat[g_track][s]; fs_stx.rat[g_track][s] = (uint8_t)clampi(x + e, 1, 4); }
+                } else if (g_bank == 4u) {       /* PATTERN (now, or at the end when playing), CHAIN, REPEAT */
+                    if (k == 0u) pat_pick((uint32_t)clampi((pat_next >= 0 ? pat_next : (int32_t)pat_cur) + e, 0, NPAT - 1));
+                    else if (k == 1u) pat_chain = (uint8_t)clampi((int32_t)pat_chain + e, 0, NPAT - 1);
+                    else if (k == 2u) pat_rep = (uint8_t)clampi((int32_t)pat_rep + e, 1, 8);
+                    pat_dirty = 1;
                 } else if (g_bank == 3u) {       /* the lane's speed */
                     if (k == 0u) fs_lane.spd[g_track] = (uint8_t)clampi((int32_t)fs_lane.spd[g_track] - e, 0, G_NSPD - 1);
                 } else if (k < 2u && g_held >= 0) {   /* the held step's VOL / PAN locks */
@@ -1357,6 +1574,7 @@ static void app_main(void)
         if (page != page_drawn && page_drawn != NPAGE) lcd_fill(0, 82, 240, 158, C_BG);   /* another page: what the last one left goes first */
         {
             uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | (uint32_t)(page == PG_SONG) << 31 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
+            ns ^= (uint32_t)pat_cur * 0x9E3779B1u;   /* (the groove's header: its pattern) */
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }
         info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13;
@@ -1369,7 +1587,8 @@ static void app_main(void)
             for (k = 0; k < sizeof fs_lk; k++) gp = gp * 31u + gb[k];
             for (k = 0; k < G_NT; k++) gp = gp * 31u + fs_lane.spd[k];
             for (k = 0; k < G_NS; k++) gp = gp * 31u + (uint8_t)fs_stx.nud[g_track][k] + fs_stx.cha[g_track][k] * 37u + fs_stx.vel[g_track][k] * 1031u + fs_stx.rat[g_track][k] * 65537u;
-            gp = gp * 31u + fs_stx.lcha[g_track];   /* (the step settings: the track's) */
+            gp = gp * 31u + fs_stx.lcha[g_track];
+            gp = gp * 31u + (pat_cur | (uint32_t)(pat_next + 1) << 3 | (uint32_t)pat_chain << 6 | (uint32_t)pat_rep << 9);   /* (the step settings: the track's) */
             gp = gp * 31u + set.bpm;
             gg = gp * 31u + (uint32_t)(fs_gstep + 1);
             for (k = 0; k < G_NT; k++) gg = gg * 31u + (uint32_t)(fs_tstep[k] + 1) + fs_lane.spd[k] * 977u;
@@ -1400,12 +1619,14 @@ static void app_main(void)
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
         }
         idle_ok = 0;
+        if (pat_moved) { pat_moved = 0; pat_dirty = 1; g_dirty = 1; }   /* (the ISR moved to another pattern) */
         if (g_dirty) { g_dirty = 0; gdirty = 1; t_change = fm1_ms; }
 
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
             if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); blob_save(4, &eng, sizeof eng); dirty = 0; }
-            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); blob_save(3, &fs_lane, sizeof fs_lane); fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0; }
+            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); blob_save(3, &fs_lane, sizeof fs_lane); fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0;
+                if (pat_dirty) { pat_dirty = 0; if (pat_bank_save()) say("PATTERNS TOO FULL", ""); } }
             if (udirty) { blob_save(1, &user, sizeof user); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; }
         }
     }

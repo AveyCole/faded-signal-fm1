@@ -258,6 +258,58 @@ static int blob_save(uint32_t i, const void *p, uint32_t n) { return i < NBLOB ?
 #define SLOT_MAGIC 0x544F4C53u                  /* "SLOT" */
 static int slot_load(uint32_t i, void *p, uint32_t n) { return i < NSLOT ? area_load(SLOTS_AT + i * SLOT_SECT * 0x1000u, SLOT_MAX, SLOT_MAGIC ^ STORE_MAGIC, p, n) : -1; }
 static int slot_save(uint32_t i, const void *p, uint32_t n) { return i < NSLOT ? area_save(SLOTS_AT + i * SLOT_SECT * 0x1000u, SLOT_SECT, SLOT_MAGIC ^ STORE_MAGIC, p, n) : -1; }
+
+/* a slot written and read in pieces (Faded Signal's songs: patterns packed as they go, no buffer the slot's size).
+ * The same layout as slot_save: {magic, length, crc} then the data, the header written last */
+static uint32_t sw_at, sw_n, sw_crc;
+static int sw_bad;
+static int slot_wbegin(uint32_t i)
+{
+    uint32_t k, took;
+    if (i >= NSLOT || !flash_ok) return -1;
+    sw_at = SLOTS_AT + i * SLOT_SECT * 0x1000u; sw_n = 0; sw_crc = 0xFFFFFFFFu; sw_bad = 0;
+    for (k = 0; k < SLOT_SECT; k++) {
+        fm1_wdt_feed();
+        if (fl_erase4k(sw_at + k * 0x1000u, &took)) { sw_bad = 1; return -1; }
+    }
+    return 0;
+}
+static int slot_wput(const uint8_t *p, uint32_t n)
+{
+    uint32_t i, k;
+    if (sw_bad || sw_n + n > SLOT_MAX) { sw_bad = 1; return -1; }
+    for (i = 0; i < n; i++) {
+        sw_crc ^= p[i];
+        for (k = 0; k < 8u; k++) sw_crc = sw_crc & 1u ? (sw_crc >> 1) ^ 0xEDB88320u : sw_crc >> 1;
+    }
+    if (fl_write(sw_at + 12u + sw_n, p, n)) { sw_bad = 1; return -1; }
+    sw_n += n;
+    return 0;
+}
+static int slot_wend(void)
+{
+    uint32_t h[3] = {SLOT_MAGIC ^ STORE_MAGIC, sw_n, ~sw_crc};
+    if (sw_bad) return -1;
+    return fl_write(sw_at, (const uint8_t *)h, sizeof h);
+}
+static int32_t slot_rlen(uint32_t i)            /* the data's length, its crc checked; -1 none */
+{
+    uint32_t h[3], at, off, c = 0xFFFFFFFFu, k, j;
+    uint8_t b[256];
+    if (i >= NSLOT || !flash_ok) return -1;
+    at = SLOTS_AT + i * SLOT_SECT * 0x1000u;
+    if (st_read(at, h, sizeof h) || h[0] != (SLOT_MAGIC ^ STORE_MAGIC) || h[1] > SLOT_MAX) return -1;
+    for (off = 0; off < h[1]; off += k) {
+        k = h[1] - off > sizeof b ? sizeof b : h[1] - off;
+        if (st_read(at + 12u + off, b, k)) return -1;
+        for (j = 0; j < k; j++) { uint32_t m; c ^= b[j]; for (m = 0; m < 8u; m++) c = c & 1u ? (c >> 1) ^ 0xEDB88320u : c >> 1; }
+    }
+    return ~c == h[2] ? (int32_t)h[1] : -1;
+}
+static int slot_rget(uint32_t i, uint32_t off, void *p, uint32_t n)
+{
+    return i < NSLOT ? st_read(SLOTS_AT + i * SLOT_SECT * 0x1000u + 12u + off, p, n) : -1;
+}
 #if BOARD_SMK37
 /* the store's owner (the kit's convention, store.h): our tag, load as ever; anything else (the stock settings,
  * another port's data) is cleared once and the tag written, before the audio starts */

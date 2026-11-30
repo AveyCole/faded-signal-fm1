@@ -487,6 +487,7 @@ static uint32_t g_rt_n[3];                      /* (the host: F8, FA, FC counted
 #define G_RT(b) midi_out_event(0xFu | (uint32_t)(b) << 8)
 #endif
 static int32_t g_clk_left, g_clk_int;
+static int g_pat_end(void);                   /* (faded.c: at the pattern's end, 1 = another pattern took over) */
 static uint32_t g_clk_n;
 static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
 {
@@ -506,6 +507,10 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
             g_left -= 256;
             if (g_left <= 0) {                  /* a 32nd: the lanes whose step it is */
                 uint32_t q = (uint32_t)(fs_gq + 1), len = g_len();
+                if (q && !(q & 1u) && (q >> 1) % len == 0u && g_pat_end()) {   /* the next pattern: from its top */
+                    q = 0; len = g_len();
+                    for (t = 0; t < G_NT; t++) fs_tstep[t] = -1;
+                }
                 for (t = 0; t < G_NT; t++) {
                     uint32_t d = g_div(t), st, nx, loop, first;
                     int32_t L, nd;

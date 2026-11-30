@@ -128,6 +128,19 @@ static int blob_load(uint32_t i, void *p, uint32_t n) { return i < NBLOB ? host_
 static int blob_save(uint32_t i, const void *p, uint32_t n) { return i < NBLOB ? host_save(host_blob[i], SECTOR_MAX, p, n, "blob", i) : -1; }
 static int slot_load(uint32_t i, void *p, uint32_t n) { return i < NSLOT ? host_load(host_slot[i], SLOT_MAX, p, n) : -1; }
 static int slot_save(uint32_t i, const void *p, uint32_t n) { return i < NSLOT ? host_save(host_slot[i], SLOT_MAX, p, n, "slot", i) : -1; }
+static uint32_t hw_i, hw_n;                      /* (the slots in pieces: platform.c's slot_w* / slot_r*) */
+static int slot_wbegin(uint32_t i) { if (i >= NSLOT) return -1; hw_i = i; hw_n = 0; host_slot[i][0] = 0; return 0; }
+static int slot_wput(const uint8_t *p, uint32_t n) { if (hw_n + n > SLOT_MAX) return -1; memcpy(host_slot[hw_i] + 4 + hw_n, p, n); hw_n += n; return 0; }
+static int slot_wend(void)
+{
+    uint8_t *a = host_slot[hw_i];
+    a[0] = 1; a[1] = (uint8_t)hw_n; a[2] = (uint8_t)(hw_n >> 8); a[3] = (uint8_t)(hw_n >> 16);
+    printf("%6u ms  slot %u saved in pieces (%u B)\n", fm1_ms, hw_i, hw_n);
+    return 0;
+}
+static int32_t slot_rlen(uint32_t i) { return i < NSLOT && host_slot[i][0] ? (int32_t)(host_slot[i][1] | host_slot[i][2] << 8 | host_slot[i][3] << 16) : -1; }
+static int slot_rget(uint32_t i, uint32_t off, void *p, uint32_t n) { if (i >= NSLOT || off + n > SLOT_MAX) return -1; memcpy(p, host_slot[i] + 4 + off, n); return 0; }
+
 
 static uint8_t mq[64][4];                       /* status, data 1, data 2, source (1 USB, 2 TRS) */
 static uint32_t mq_w, mq_r;
