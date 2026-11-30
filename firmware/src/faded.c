@@ -193,7 +193,11 @@ static void set_load(void)
         uint8_t *b = &fs_lk[0][0][0]; uint32_t i;
         for (i = 0; i < sizeof fs_lk; i++) b[i] = 0;
     }
-    fs_lk_check();                               /* the p-locks: blob 2 */
+    fs_lk_check();
+    if (blob_load(3, &fs_lane, sizeof fs_lane) || fs_lane.magic != FS_LANE_MAGIC) {   /* the lanes' speeds: blob 3 */
+        uint32_t i; fs_lane.magic = FS_LANE_MAGIC; for (i = 0; i < G_NT; i++) fs_lane.spd[i] = 1;
+    }
+    { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }                               /* the p-locks: blob 2 */
 }
 static void set_apply(void)                      /* the settings into the sound */
 {
@@ -405,21 +409,26 @@ static void draw_scope(uint32_t run, int32_t step)
  * with (fs_g.snd): the keys' sound may change after, and HEX and CHORD may each have their own */
 #define JOIN_MS 80u
 static uint32_t rec_arm, g_dirty;
-static struct { uint32_t open, t0, n, held, early; int32_t step; uint8_t note[G_CHORD_MAX]; } take;
+static struct { uint32_t open, t0, n, held, early, q, qf; int32_t step; uint8_t note[G_CHORD_MAX]; } take;
 static void take_commit(void)
 {
     uint32_t n = take.n, i, j, len, t, ms, h;
-    int32_t s = take.step;
-    if (!n || s < 0) return;
+    int32_t s;
+    if (!n || !take.step) return;                /* (take.step: 1 = a take with a time) */
     for (i = 1; i < n; i++)                      /* low to high */
         for (j = i; j && take.note[j - 1u] > take.note[j]; j--) {
             uint8_t x = take.note[j]; take.note[j] = take.note[j - 1u]; take.note[j - 1u] = x;
         }
-    ms = fm1_ms - take.t0;                       /* how long it was held, in steps (a 16th: 15000 / bpm ms) */
-    len = (ms * fs_bpm + 7500u) / 15000u;
-    len = len < 1u ? 1u : len > g_len() ? g_len() : len;
     t = n == 1u ? M_HEX : M_CHORD;
     h = t - M_HEX;
+    {                                            /* the step heard, in the lane's own steps (its speed) */
+        uint32_t d = g_div(t), st = take.q / d, pos = ((take.q % d) * 1024u + take.qf) / d;
+        take.early = pos >= 512u;                /* nearer the lane's next step than this one */
+        s = (int32_t)((st + take.early) % g_len());
+        ms = fm1_ms - take.t0;                   /* how long it was held, in the lane's steps (a 32nd: 7500 / bpm ms) */
+        len = (ms * fs_bpm + 3750u * d) / (7500u * d);
+    }
+    len = len < 1u ? 1u : len > g_len() ? g_len() : len;
     fs_g.note[h][s] = take.note[0];
     fs_g.len[h][s] = (uint8_t)len;
     if (t == M_CHORD) {
@@ -435,12 +444,12 @@ static void take_commit(void)
 }
 static void rec_on(uint32_t note)
 {
-    if (!rec_arm || !fs_play || fs_gstep < 0) return;
+    if (!rec_arm || !fs_play || fs_gq < 0) return;
     if (take.open && fm1_ms - take.t0 > JOIN_MS) return;   /* (a late note of a take: it sounds, unrecorded) */
     if (!take.open) {
         take.open = 1; take.t0 = fm1_ms; take.n = take.held = 0;
-        take.early = fs_gfrac >= 512u;           /* nearer the next step than this one */
-        take.step = take.early ? (fs_gstep + 1) % (int32_t)g_len() : fs_gstep;
+        take.q = (uint32_t)fs_gq; take.qf = fs_qfrac;   /* when: the lane's step is worked out at the end */
+        take.step = 1;
     }
     if (take.n < G_CHORD_MAX) take.note[take.n++] = (uint8_t)note;
     take.held++;
@@ -455,10 +464,11 @@ static void rec_off(uint32_t note)
 
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD"};
-static const char *const G_PNAME[2][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}};
+static const char *const G_PNAME[3][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"SPEED", "", "", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
-static uint32_t g_was_on, g_turned;              /* ... it was on when pressed; a knob turned while it was held */
+static uint32_t g_was_on, g_turned;
+static uint32_t arp_hold, arp_hold_t;           /* ARP pressed on the GROOVE page: clears the track if held 0.7 s */              /* ... it was on when pressed; a knob turned while it was held */
 static void note_name(char *s, uint32_t n) { put_u(put(s, NOTE_NAME[n % 12u]), n / 12u - 1u); }
 
 static void draw_groove(int32_t ps)
@@ -469,10 +479,11 @@ static void draw_groove(int32_t ps)
         int32_t y = 2 + (int32_t)t * 15;
         uint32_t muted = fs_g.mute >> t & 1u;
         cv_text(2, y - 1, &FONT_S, G_TNAME[t], t == g_track ? C_ACC : muted ? C_BAR : C_FAINT);
+        if (fs_lane.spd[t] != 1u) cv_rect(31, y + (fs_lane.spd[t] ? 9 : 1), 3, 3, C_ACC);   /* not 1X: a dot (low: slower) */
         for (s = 0; s < G_PS; s++) {
             uint32_t st = g_view * G_PS + s, on = g_on(t, st);
             uint16_t c = on ? (muted ? C_FAINT : t == g_track ? C_ACC : C_TEAL) : C_BAR;
-            if ((int32_t)st == ps) c = on ? C_CREAM : C_FAINT;
+            if (ps >= 0 && (int32_t)st == fs_tstep[t]) c = on ? C_CREAM : C_FAINT;   /* (each lane: its own playhead) */
             if (st >= g_len()) c = on ? C_FAINT : RGB(28, 30, 40);   /* (past the pattern's end) */
             cv_rect(36 + (int32_t)s * 13, y, 11, 12, c);
             if (on && g_locked(t, st)) cv_rect(36 + (int32_t)s * 13 + 4, y + 4, 3, 4, C_BG);   /* a p-lock: a dot */
@@ -514,6 +525,9 @@ static void draw_gparams(void)
         } else if (g_bank == 0u) {
             v = fs_g.prm[g_track][c];
             if (c == 0u && g_track >= M_HEX) note_name(s, v); else put_u(s, v);
+        } else if (g_bank == 2u) {               /* the lane's speed */
+            if (c) continue;
+            put(s, G_SPD_NAME[fs_lane.spd[g_track]]); v = (G_NSPD - 1u - fs_lane.spd[g_track]) * 127u / (G_NSPD - 1u);
         } else if (c < 2u && g_held >= 0) {     /* the held step's VOL / PAN */
             uint8_t p[G_NPARAM];
             g_params(g_track, (uint32_t)g_held, p);
@@ -822,7 +836,7 @@ static void app_main(void)
             if (b & (1u << BTN_OCT_UP) && set.oct < 6u) { set.oct++; chg = 1; }
         }
         if (b & (1u << BTN_SEL)) {
-            if (page == PG_GROOVE) g_bank ^= 1u;  /* GROOVE: the knobs' other four */
+            if (page == PG_GROOVE) g_bank = (g_bank + 1u) % 3u;   /* GROOVE: the knobs' next four (the third: SPEED) */
             else if (page == PG_FX) { fx_latch ^= 1u; if (!fx_latch) fx_on = 0; }
             else if (page == PG_MIX) mix_bank ^= 1u;
             else { set.mode ^= 1u; chg = 1; }
@@ -835,12 +849,19 @@ static void app_main(void)
                 g_unlock(g_track, (uint32_t)g_held);
                 g_turned = 1; g_dirty = 1;
                 say("UNLOCKED", "");
-            } else if (page == PG_GROOVE) {
-                for (k = 0; k < 4u; k++) fs_g.steps[g_track][k] = 0;
-                for (k = 0; k < G_NS; k++) g_unlock(g_track, k);
-                g_dirty = 1; say("CLEARED  ", G_TNAME[g_track]);
+            } else if (page == PG_GROOVE) {      /* a track is cleared only by a hold (below): a tap says so */
+                arp_hold_t = fm1_ms; arp_hold = 1;
+                say("HOLD ARP: CLEAR ", G_TNAME[g_track]);
             }
             else { arp_stop(); arp_n = 0; set.arp ^= 1u; chg = 1; say(set.arp ? "ARP  ON" : "ARP  OFF", ""); }
+        }
+        if (rel & (1u << BTN_ARP)) arp_hold = 0;   /* let go before the hold: nothing cleared */
+        if (arp_hold && page != PG_GROOVE) arp_hold = 0;
+        if (arp_hold && fm1_ms - arp_hold_t >= 700u) {   /* ARP held 0.7 s on the GROOVE page: the track cleared */
+            arp_hold = 0;
+            for (k = 0; k < 4u; k++) fs_g.steps[g_track][k] = 0;
+            for (k = 0; k < G_NS; k++) g_unlock(g_track, k);
+            g_dirty = 1; say("CLEARED  ", G_TNAME[g_track]);
         }
         if (b & (1u << BTN_SAVE)) {
             if (page == PG_GROOVE) { gdirty = 1; t_change = fm1_ms - 2001u; say("GROOVE  SAVED", ""); }
@@ -906,6 +927,8 @@ static void app_main(void)
                 } else if (g_bank == 0u) {
                     uint8_t *p = &fs_g.prm[g_track][k];
                     *p = (uint8_t)clampi((int32_t)*p + (k == 0u && g_track >= M_HEX ? e : e * 2), 0, 127);
+                } else if (g_bank == 2u) {       /* the lane's speed */
+                    if (k == 0u) fs_lane.spd[g_track] = (uint8_t)clampi((int32_t)fs_lane.spd[g_track] - e, 0, G_NSPD - 1);
                 } else if (k < 2u && g_held >= 0) {   /* the held step's VOL / PAN locks */
                     uint8_t p[G_NPARAM];
                     g_params(g_track, (uint32_t)g_held, p);
@@ -940,7 +963,7 @@ static void app_main(void)
                 if (!black_key(k)) {
                     uint32_t st = g_view * G_PS + WHITE_OF[k];
                     on = g_on(g_track, st);
-                    if ((int32_t)st == fs_gstep) on ^= 1u;   /* the playhead, inverted */
+                    if ((int32_t)st == fs_tstep[g_track]) on ^= 1u;   /* the lane's playhead, inverted */
                 } else on = BLACK_IDX[k] < (int8_t)G_NT && !(fs_g.mute >> BLACK_IDX[k] & 1u);
             } else if (page == PG_FX)
                 on = !black_key(k) && WHITE_OF[k] < FX_N && (fx_on >> WHITE_OF[k] & 1u);
@@ -951,7 +974,7 @@ static void app_main(void)
         fm1_led_key(BTN_ARP, set.arp);
         fm1_led_key(BTN_OCT_DOWN, page == PG_GROOVE ? g_view > 0u : set.oct < 3u);
         fm1_led_key(BTN_OCT_UP, page == PG_GROOVE ? g_view < 3u : set.oct > 3u);
-        fm1_led_key(BTN_SEL, page == PG_GROOVE ? g_bank : page == PG_FX ? fx_latch : page == PG_MIX ? mix_bank : set.mode);
+        fm1_led_key(BTN_SEL, page == PG_GROOVE ? g_bank != 0u : page == PG_FX ? fx_latch : page == PG_MIX ? mix_bank : set.mode);
         fm1_led_key(BTN_EDIT, page == PG_MIX);
         fm1_led_key(BTN_LFO, page == PG_FILTER);
         fm1_led_key(BTN_ENV, page == PG_ENV);
@@ -984,8 +1007,10 @@ static void app_main(void)
             for (k = 0; k < sizeof fs_g; k++) gp = gp * 31u + gb[k];
             gb = &fs_lk[0][0][0];
             for (k = 0; k < sizeof fs_lk; k++) gp = gp * 31u + gb[k];
+            for (k = 0; k < G_NT; k++) gp = gp * 31u + fs_lane.spd[k];
             gp = gp * 31u + set.bpm;
             gg = gp * 31u + (uint32_t)(fs_gstep + 1);
+            for (k = 0; k < G_NT; k++) gg = gg * 31u + (uint32_t)(fs_tstep[k] + 1) + fs_lane.spd[k] * 977u;
             if (page_drawn != PG_GROOVE || gp != gp_drawn) { gp_drawn = gp; draw_gparams(); }
             if (page_drawn != PG_GROOVE || gg != page_sig) { page_sig = gg; draw_groove(fs_gstep); }
             page_drawn = PG_GROOVE;
@@ -1014,7 +1039,7 @@ static void app_main(void)
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
             if (dirty) { set_check(); settings_save(&set, sizeof set); dirty = 0; }
-            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); gdirty = 0; }
+            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); blob_save(3, &fs_lane, sizeof fs_lane); gdirty = 0; }
             if (udirty) { blob_save(1, &user, sizeof user); udirty = 0; }
         }
     }

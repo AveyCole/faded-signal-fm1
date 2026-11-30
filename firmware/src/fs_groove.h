@@ -68,6 +68,16 @@ static void fs_lk_check(void)
 static volatile uint32_t fs_play;               /* the main loop: the groove runs */
 static volatile int32_t fs_gstep = -1;          /* the ISR: the step now (-1 = stopped) */
 static volatile uint32_t fs_gfrac;              /* ... and how far into it, 0..1023 */
+/* each lane's speed (Model:Cycles-style): it steps every G_DIV 32nds, 2x .. 1/8. Saved apart (blob 3). */
+#define G_NSPD 5u
+static const uint8_t G_DIV[G_NSPD] = {1, 2, 4, 8, 16};
+static const char *const G_SPD_NAME[G_NSPD] = {"2X", "1X", "1/2", "1/4", "1/8"};
+#define FS_LANE_MAGIC 0x4E4C5346u               /* "FSLN" */
+static struct { uint32_t magic; uint8_t spd[G_NT], pad[2]; } fs_lane = {FS_LANE_MAGIC, {1, 1, 1, 1, 1, 1}, {0, 0}};
+static uint32_t g_div(uint32_t t) { return G_DIV[fs_lane.spd[t] < G_NSPD ? fs_lane.spd[t] : 1u]; }
+static volatile int32_t fs_tstep[G_NT] = {-1, -1, -1, -1, -1, -1};   /* the ISR: each lane's step now */
+static volatile int32_t fs_gq = -1;             /* the ISR: 32nds since PLAY */
+static volatile uint32_t fs_qfrac;              /* ... how far into the 32nd, 0..1023 */
 static volatile int8_t fs_skip[G_NT] = {-1, -1, -1, -1, -1, -1};   /* a step not to play once (just played live) */
 static volatile uint8_t fs_dia_root = 2, fs_dia_n = 7;   /* IN KEY's scale (the main loop's key and scale) */
 static volatile uint8_t fs_dia_iv[7] = {0, 2, 3, 5, 7, 9, 10};
@@ -188,7 +198,7 @@ static void g_trigger_synth(uint32_t t, uint32_t s)
     int32_t pan = ((int32_t)p[G_PAN] * 2 - 127) * 413;               /* +-0.8 */
     int32_t bright = ((int32_t)p[G_COLOR] - 64) * 96;                /* +-2 octaves, Q8 semitones */
     uint32_t rel = pitch_q16(((int32_t)p[G_DECAY] - 64) * 1536);     /* 4^((decay - 64) / 64) */
-    int32_t gate = (int32_t)(fs_step_len(t, s) * fs_step_samples()) - 176, note = fs_step_note(t, s);
+    int32_t gate = (int32_t)(fs_step_len(t, s) * fs_step_samples() * g_div(t) / 2u) - 176, note = fs_step_note(t, s);   /* (a lane's steps: its speed's) */
     if (gate < 441) gate = 441;
     if (t == M_HEX) {
         uint32_t atk = pitch_q16(((int32_t)p[G_SHAPE] - 64) * 1536);
@@ -343,23 +353,28 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
     const int32_t lp = FS_KIT_LP[kn];
     const uint32_t sh = kit->bits < 16u ? 17u - kit->bits : 0u;   /* the crush: bits off a Q16 sample */
     uint32_t play = fs_play, i, t;
-    if (play && !g_prev_play) { fs_gstep = -1; g_left = 0; for (t = 0; t < G_NT; t++) fs_skip[t] = -1; }
-    if (!play && g_prev_play) { g_release_all(); fs_gstep = -1; }
+    if (play && !g_prev_play) { fs_gstep = -1; fs_gq = -1; g_left = 0; for (t = 0; t < G_NT; t++) { fs_skip[t] = -1; fs_tstep[t] = -1; } }
+    if (!play && g_prev_play) { g_release_all(); fs_gstep = -1; fs_gq = -1; for (t = 0; t < G_NT; t++) fs_tstep[t] = -1; }
     g_prev_play = play;
     for (i = 0; i < n; i++) {
         int32_t l = 0, r = 0;
         if (play) {
             g_left -= 256;
-            if (g_left <= 0) {
-                uint32_t st = (uint32_t)(fs_gstep + 1) % g_len();
+            if (g_left <= 0) {                  /* a 32nd: the lanes whose step it is */
+                uint32_t q = (uint32_t)(fs_gq + 1), len = g_len();
                 for (t = 0; t < G_NT; t++) {
+                    uint32_t d = g_div(t), st;
+                    if (q % d) continue;
+                    st = (q / d) % len;
+                    fs_tstep[t] = (int32_t)st;
                     if (fs_skip[t] == (int8_t)st) { fs_skip[t] = -1; continue; }
                     if (g_on(t, st) && !(fs_g.mute >> t & 1u)) {
                         if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t, st);
                     }
                 }
-                g_left += g_steplen8(st);
-                fs_gstep = (int32_t)st;
+                g_left += g_steplen8(q >> 1) / 2;   /* (swing: on the 16ths) */
+                if (!(q & 1u)) fs_gstep = (int32_t)((q >> 1) % len);   /* the 1X step */
+                fs_gq = (int32_t)q;
             }
         }
         for (t = 0; t < 4u; t++)
@@ -377,8 +392,10 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
         dl[i] = mul16(g_l2, 30474);             /* x 0.75 x the 3DS app's master (100 / 127)^2 */
         dr[i] = mul16(g_r2, 30474);
     }
-    if (play && fs_gstep >= 0) {
-        int32_t len = g_steplen8((uint32_t)fs_gstep) >> 8, f = 1024 - (g_left >> 8) * 1024 / (len + 1);
-        fs_gfrac = (uint32_t)(f < 0 ? 0 : f > 1023 ? 1023 : f);
+    if (play && fs_gq >= 0) {
+        int32_t len = (g_steplen8((uint32_t)fs_gq >> 1) / 2) >> 8, f = 1024 - (g_left >> 8) * 1024 / (len + 1);
+        f = f < 0 ? 0 : f > 1023 ? 1023 : f;
+        fs_qfrac = (uint32_t)f;
+        fs_gfrac = (uint32_t)(((uint32_t)fs_gq & 1u) * 512u + (uint32_t)f / 2u);   /* how far into the 1X step */
     }
 }

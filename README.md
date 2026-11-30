@@ -34,10 +34,10 @@ switch to another firmware. Installing firmware is at your own risk.
 | Control | Does |
 | --- | --- |
 | PLAY / REC | start / stop the groove; record live steps |
-| SEQ | groove page: KNOBs edit the selected track, SEL for VOL / PAN / PAGES / TEMPO, OCT-/+ flip pages, PRESETS changes the kit (HEX / CHORD selected: that track's own sound) |
+| SEQ | groove page: KNOBs edit the selected track, SEL for VOL / PAN / PAGES / TEMPO, SEL again for the lane's SPEED (2X, 1X, 1/2, 1/4, 1/8), OCT-/+ flip pages, PRESETS changes the kit (HEX / CHORD selected: that track's own sound) |
 | EDIT | mixer: KICK SNARE METAL PERC, SEL for HEX CHORD LIVE SWING; the knob you turn is named at the bottom |
 | FX | FX page (white keys hold FX, SEL hold/latch, KNOB 1/2 = X/Y); press again for TAPE |
-| ARP | arpeggiator on/off (on the groove page: clear the track; holding a step: unlock it) |
+| ARP | arpeggiator on/off (on the groove page: hold 0.7 s to clear the track; holding a step: unlock it) |
 | Hold a step + turn a knob | p-lock that step: PITCH, DECAY, COLOR, SHAPE (SEL: VOL, PAN). Locked steps show a dot; tap an on step to remove it |
 | GLO (on the groove page) | Sequence Genie (the 3DS version's): SELECT picks a row, any knob sets it, ALGORITHM the track, SAVE generates, OCT- undoes, OCT+ cancels a queued one, GLO back |
 | SAVE | save the sound to a user slot (on the groove page: save the groove) |
