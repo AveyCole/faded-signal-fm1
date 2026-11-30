@@ -1072,7 +1072,7 @@ static void app_main(void)
                 uint32_t pi = set.p[P_WAVE] * FS_DX_N / 128u;
                 pi = (uint32_t)clampi((int32_t)pi + (e > 0 ? 1 : -1), 0, FS_DX_N - 1);
                 set.p[P_WAVE] = (uint8_t)(pi * 128u / FS_DX_N + 2u);
-                say("DX ", FS_DX[pi].name);
+                say("DX ", FS_DX_NAME[pi]);
             } else if (PAGE_P[page][k] >= 0) {
                 uint8_t *p = &set.p[PAGE_P[page][k]];
                 *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);

@@ -72,9 +72,6 @@ table("FS_KIT_LP", "uint16_t", [onepole(hz) for hz in (5500, 8000, 3800, 2400, 4
 # the FX page (the 3DS app's fx.c): VINYL's tone, a one-pole at 2.5 .. 8.5 kHz
 table("FS_VINYL_LP", "uint16_t", [onepole(2500.0 + y / 127.0 * 6000.0) for y in range(128)], 16)
 
-# the DX engine: 2^(-f/256), Q16, f = 0..255 (an operator's level: 2^-(attenuation in octaves))
-table("FS_SINE", "int16_t", [round(32767 * math.sin(2 * math.pi * i / 4096)) for i in range(4096)], 16)   # the DX engine's sine (a phase's top 12 bits)
-table("FS_EXP2N", "uint32_t", [round(65536 * 2.0 ** (-f / 256.0)) for f in range(256)], 16)
 
 open(sys.argv[1], "w", newline="\n").write("\n".join(out) + "\n")
 print("fs_tables:", len(g), "filter coefficients,", len(c), "clip points ->", sys.argv[1])
