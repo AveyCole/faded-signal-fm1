@@ -908,6 +908,26 @@ static void splash(void)
     while (fm1_in.notes) platform_poll();        /* the key that skipped it plays nothing */
 }
 
+/* page pg (1..3) empty on every track (no steps, no locks): it becomes a copy of page pg - 1 (steps, their notes,
+ * lengths, chords and p-locks). One with something in it is left as it is (a page shortened away and added back) */
+static void g_page_dup(uint32_t pg)
+{
+    uint32_t t, s, k, d = pg * G_PS, o = d - G_PS;
+    for (t = 0; t < G_NT; t++) {
+        if (fs_g.steps[t][pg]) return;
+        for (s = 0; s < G_PS; s++) for (k = 0; k < G_NLK; k++) if (fs_lk[t][d + s][k]) return;
+    }
+    for (t = 0; t < G_NT; t++) {
+        fs_g.steps[t][pg] = fs_g.steps[t][pg - 1u];
+        for (s = 0; s < G_PS; s++) for (k = 0; k < G_NLK; k++) fs_lk[t][d + s][k] = fs_lk[t][o + s][k];
+    }
+    for (s = 0; s < G_PS; s++) {
+        for (t = 0; t < G_NSYN; t++) { fs_g.note[t][d + s] = fs_g.note[t][o + s]; fs_g.len[t][d + s] = fs_g.len[t][o + s]; }
+        fs_g.nv[d + s] = fs_g.nv[o + s];
+        for (k = 0; k < G_CHORD_MAX; k++) fs_g.iv[d + s][k] = fs_g.iv[o + s][k];
+    }
+}
+
 static void app_main(void)
 {
     uint32_t prev = 0, k, t_change = 0, dirty = 0, page = PG_TONE, scope_t = 0;
@@ -1088,7 +1108,11 @@ static void app_main(void)
                 } else if (k < 2u) {
                     uint8_t *p = &fs_g.prm[g_track][G_VOL + k];
                     *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
-                } else if (k == 2u) fs_g.pages = (uint8_t)clampi((int32_t)fs_g.pages + e, 1, 4);
+                } else if (k == 2u) {             /* PAGES: a page added comes in as a copy of the one before it (if it's empty) */
+                    uint32_t was = fs_g.pages;
+                    fs_g.pages = (uint8_t)clampi((int32_t)fs_g.pages + e, 1, 4);
+                    for (; was >= 1u && was < fs_g.pages; was++) g_page_dup(was);
+                }
                 else { set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200); chg = 1; }
                 g_dirty = 1;
                 continue;
