@@ -23,6 +23,13 @@
 enum { P_WAVE, P_DETUNE, P_CUTOFF, P_RESO, P_ENVAMT, P_ATTACK, P_RELEASE, P_WOBBLE, P_AGE, P_SPACE,
        P_SUB, P_CHORUS, P_SUS, P_DECAY, P_NPARAM };
 static volatile uint8_t fs_p[P_NPARAM];
+/* the oscillators' engine: 0 ANALOG (saw / pulse, triangle sub), 1 FM (a sine carrier and a sine modulator for each of
+ * the two, WAVE the modulator's ratio, ENV the index's depth, the index following the envelope; a sine sub) */
+#define FS_NENG 2u
+static volatile uint8_t fs_eng;                 /* the keys' sound's */
+static const int32_t FS_FM_RATIO[12] = {        /* Q16: 0.5 1 1.5 2 2.5 3 3.5 4 5 6 7 9 */
+    32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144, 327680, 393216, 458752, 589824};
+static const char *const FS_FM_RATIO_NAME[12] = {"0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "9"};
 static volatile uint32_t fs_bpm = 88;           /* the echo's and the groove's tempo */
 static volatile int32_t fs_level;               /* the output's level, Q15 (the screen) */
 #define FS_SCOPE_N 256u
@@ -82,7 +89,7 @@ static int32_t fs_blep(int32_t t, int32_t dt)
 typedef struct {
     uint8_t active, stage, note, bank;          /* bank: the sound it plays (0 the keys', 1 HEX's, 2 CHORD's) */
     uint16_t id;
-    uint32_t start, ph1, ph2, ph3;
+    uint32_t start, ph1, ph2, ph3, ph4, ph5;    /* ph4, ph5: FM's modulators */
     int32_t env;                                /* Q28: 1.0 = 1 << 28 */
     int32_t ic1, ic2;                           /* the filter's state, Q16 */
     int32_t slop, drift, drift_t;               /* 1/4096 semitone */
@@ -116,7 +123,7 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
         int32_t pan;
         if (!v->active) {
             v->env = 0; v->ic1 = v->ic2 = 0;
-            v->ph1 = fs_xr(); v->ph2 = fs_xr(); v->ph3 = fs_xr();
+            v->ph1 = fs_xr(); v->ph2 = fs_xr(); v->ph3 = fs_xr(); v->ph4 = v->ph1; v->ph5 = v->ph2;
             v->drift = 0;
         }
         v->active = 1; v->id = id; v->stage = 0; v->note = note;
@@ -249,7 +256,7 @@ static void fs_audio(int32_t *out, uint32_t n)
 
     {   /* ---- the voices */
         /* the three sounds a voice may play: 0 the keys' (fs_p), 1 HEX's, 2 CHORD's (as they were recorded: fs_g.snd) */
-        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt; uint32_t att_s, rel_s, det_q16; } bk[3];
+        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng; } bk[3];
         uint32_t bi;
         const int32_t bend = bend_q12();
         for (bi = 0; bi < 3u; bi++) {
@@ -267,6 +274,9 @@ static void fs_audio(int32_t *out, uint32_t n)
             bk[bi].cut0 = (27 << 8) + 128 + pp[P_CUTOFF] * 206;         /* 40 Hz x 2^(8.5 cutoff), Q8 semitones */
             bk[bi].env_amt = pp[P_ENVAMT] * 157;                        /* 6.5 octaves at full */
             bk[bi].det_q16 = pitch_q16((int32_t)pp[P_DETUNE] * 1230 / 127);   /* up to 30 cents */
+            bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.pad[bi - 1u] : fs_eng;   /* (HEX / CHORD: theirs) */
+            bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
+            bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
         }
         int32_t pw;
         pwm_ph += n * 26295u;                   /* 0.27 Hz (2^32 x 0.27 / 44100 a frame) */
@@ -280,6 +290,8 @@ static void fs_audio(int32_t *out, uint32_t n)
             const int32_t a_c = bk[v->bank].a_c, r_c = bk[v->bank].r_c, d_c = bk[v->bank].d_c;
             const int32_t k_q16 = bk[v->bank].k_q16, cut0 = bk[v->bank].cut0, env_amt = bk[v->bank].env_amt;
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
+            const uint32_t fm = bk[v->bank].eng == 1u;
+            const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
             base_inc = fs_note_inc(v->note);
             /* a groove note: its attack and release times x, its level */
             a_cv = v->atk_mul == ONE ? a_c : fs_rate((uint32_t)(((uint64_t)att_s * v->atk_mul) >> 16));
@@ -288,7 +300,8 @@ static void fs_audio(int32_t *out, uint32_t n)
             for (b = 0; b < n; b += FS_CTL) {
                 uint32_t inc1, inc2, inc3, m = n - b < FS_CTL ? n - b : FS_CTL, j;
                 int32_t cut, g, a1, a2, a3, f, env = v->env, ic1 = v->ic1, ic2 = v->ic2, dt1, dt2, e15, de15, gle, gre;
-                uint32_t p1 = v->ph1, p2 = v->ph2, p3 = v->ph3;
+                uint32_t p1 = v->ph1, p2 = v->ph2, p3 = v->ph3, p4 = v->ph4, p5 = v->ph5, inc4 = 0, inc5 = 0;
+                int32_t idx = 0;
                 uint8_t st = v->stage;
                 v->drift += (v->drift_t - v->drift) >> 9;
                 if ((fs_xr() & 255u) == 0u) v->drift_t = (int32_t)(fs_xr() % 213u) - 106;
@@ -314,9 +327,21 @@ static void fs_audio(int32_t *out, uint32_t n)
                     de15 = ((env >> 13) - e15) / mm;
                 }
                 gle = mul16(gain, v->gl); gre = mul16(gain, v->gr);   /* x 0.2 (x a groove note's level) and the pan */
+                if (fm) {                               /* FM: the modulators' steps, the index (a quarter, then the envelope) */
+                    inc4 = (uint32_t)(((uint64_t)inc1 * (uint32_t)ratio) >> 16);
+                    inc5 = (uint32_t)(((uint64_t)inc2 * (uint32_t)ratio) >> 16);
+                    idx = mul16(fm_depth, 16384 + mul16(49152, env >> 12));
+                }
 #define BLEP(t, dt) ((t) < (dt) || (t) > ONE - (dt) ? fs_blep(t, dt) : 0)   /* (only near an edge) */
                 for (j = 0; j < m; j++) {
                     int32_t t1, t2, s1, s2, q, o, x, v1, v2, v3, y;
+                    if (fm) {                           /* two FM pairs, a sine sub */
+                        uint32_t m1 = (uint32_t)mul16(fs_sin(p4) << 1, idx) << 16, m2 = (uint32_t)mul16(fs_sin(p5) << 1, idx) << 16;
+                        o = (fs_sin(p1 + m1) + fs_sin(p2 + m2));          /* (Q15 + Q15: Q16 / 2 x 2) */
+                        x = sub ? o + mul16(fs_sin(p3) << 1, sub) : o;
+                        p4 += inc4; p5 += inc5;
+                        goto filt;
+                    }
                     t1 = (int32_t)(p1 >> 16); t2 = (int32_t)(p2 >> 16);
                     s1 = t1 + t1 - ONE - BLEP(t1, dt1);
                     s2 = t2 + t2 - ONE - BLEP(t2, dt2);
@@ -333,6 +358,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                         x = o + mul16(tri, sub);
                     } else
                         x = o;
+                filt:
                     v3 = x - ic2;                           /* the state-variable filter (Simper's) */
                     v1 = mul16(a1, ic1) + mul16(a2, v3);
                     v2 = ic2 + mul16(a2, ic1) + mul16(a3, v3);
@@ -345,7 +371,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                     p1 += inc1; p2 += inc2; p3 += inc3;
                 }
 #undef BLEP
-                v->env = env; v->ic1 = ic1; v->ic2 = ic2; v->ph1 = p1; v->ph2 = p2; v->ph3 = p3;
+                v->env = env; v->ic1 = ic1; v->ic2 = ic2; v->ph1 = p1; v->ph2 = p2; v->ph3 = p3; v->ph4 = p4; v->ph5 = p5;
                 v->stage = st;                          /* (a release arrives between blocks: the events above) */
             }
             if (v->gate > 0) {                          /* a groove note's length: then its release */

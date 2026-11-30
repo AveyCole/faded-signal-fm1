@@ -1,0 +1,38 @@
+3500 enc 6 1
+3520 enc 6 1
+3540 enc 6 1
+3560 enc 6 1
+3580 enc 6 1
+3600 enc 6 1
+3620 enc 6 1
+3640 enc 6 1
+3660 enc 6 1
+3680 enc 6 1
+3700 enc 6 1
+3720 enc 6 1
+3740 enc 6 1
+3760 enc 6 1
+3780 enc 6 1
+3800 enc 6 1
+3900 shot
+3950 btn 5
+4000 shot
+4050 btn 8
+4100 keys 0x1095
+6000 keys 0x0
+6600 enc 6 1
+6700 keys 0x1095
+8600 keys 0x0
+9200 enc 6 1
+9300 keys 0x1095
+11200 keys 0x0
+11800 enc 6 1
+11900 keys 0x1095
+13800 keys 0x0
+14400 enc 6 1
+14500 keys 0x1095
+16400 keys 0x0
+17000 enc 6 1
+17100 keys 0x1095
+19000 keys 0x0
+19600 end

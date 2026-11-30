@@ -6,7 +6,7 @@ A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
 [Faded Signal](https://github.com/AveyCole/faded-signal) (New 3DS) built on
 [Dinghy](https://github.com/zvenson/dinghy). Integer DSP throughout (the FM-1 has no FPU).
 
-- **Synth:** 8 voices, 16 factory sounds plus 8 user slots, scale-locked keys, arpeggiator, tape age / wow / noise.
+- **Synth:** 8 voices, two engines (ANALOG saw/pulse, or FM: two sine pairs, WAVE = ratio, ENV = FM amount; ENGINE on the FILTER page), 22 factory sounds plus 8 user slots, scale-locked keys, arpeggiator, tape age / wow / noise.
 - **Groovebox:** 6 tracks (KICK, SNARE, METAL, PERC, HEX, CHORD), up to 64 steps (4 pages of 16), 14 drum kits,
   global swing, p-locks on every step, and the Sequence Genie. HEX and CHORD each keep the sound they were recorded with.
 - **Mixer:** per-track volumes, live-keys level and swing on the EDIT page.

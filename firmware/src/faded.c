@@ -62,7 +62,7 @@ static void app_audio(int32_t *out, uint32_t n)
 #include "kit_backup.h"                         /* the backup page: settings, blobs, slots to a file and back */
 
 /* ---- the music (the 3DS app's presets and scales) */
-typedef struct { const char *name; uint8_t p[P_NPARAM]; uint8_t bpm; } preset_t;
+typedef struct { const char *name; uint8_t p[P_NPARAM]; uint8_t bpm, eng; } preset_t;   /* eng: 1 FM */
 static const preset_t PRESET[] = {
     /*                 wave det cut reso env att rel wob age spc sub chor sus dec */
     {"FADED PAD",     {25, 70, 57, 19, 44, 70, 76, 70, 51, 76, 32, 108, 102, 75}, 84},
@@ -82,6 +82,14 @@ static const preset_t PRESET[] = {
     {"MOON PAD",      {30, 80, 40, 40, 60, 110, 110, 90, 60, 120, 40, 110, 120, 90}, 88},
     {"BIT BASS",      {80, 10, 40, 60, 70, 0, 20, 10, 127, 10, 90, 0, 90, 25}, 88},
     {"SUNSET PLUCK",  {20, 50, 60, 45, 100, 0, 45, 50, 40, 70, 10, 80, 0, 20}, 88},
+    /* the FM engine (WAVE: the ratio; ENV: the index) */
+    /*                 ratio det cut reso fm att rel wob age spc sub chor sus dec */
+    {"FM BELLS",      {75, 35, 120, 5, 70, 0, 95, 40, 35, 80, 0, 70, 0, 90}, 82, 1},
+    {"DUSTY EPIANO",  {11, 40, 95, 10, 55, 2, 55, 55, 55, 45, 20, 90, 40, 70}, 86, 1},
+    {"GLASS FM",      {37, 25, 120, 0, 45, 30, 90, 45, 30, 90, 0, 100, 90, 60}, 80, 1},
+    {"FM BASS",       {11, 15, 70, 30, 85, 0, 25, 20, 40, 20, 70, 20, 50, 35}, 92, 1},
+    {"TINE ORGAN",    {32, 50, 100, 5, 30, 5, 40, 75, 50, 55, 45, 110, 115, 60}, 84, 1},
+    {"BROKEN MUSIC BOX", {101, 30, 115, 0, 60, 0, 70, 90, 70, 75, 0, 60, 0, 55}, 78, 1},
 };
 #define NPRESET (sizeof PRESET / sizeof PRESET[0])
 typedef struct { const char *name; uint8_t iv[7], n; } scale_t;
@@ -106,7 +114,7 @@ static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE
 #define NSOUNDPG 5u                             /* the pages SELECT walks */
 static const int8_t PAGE_P[4][4] = {
     {P_WAVE, P_DETUNE, P_SUB, P_CHORUS},
-    {P_CUTOFF, P_RESO, P_ENVAMT, -1},
+    {P_CUTOFF, P_RESO, P_ENVAMT, -2},             /* -2: ENGINE */
     {P_ATTACK, P_DECAY, P_SUS, P_RELEASE},
     {P_WOBBLE, P_AGE, P_SPACE, -1},
 };
@@ -122,6 +130,9 @@ static struct {
 /* the user's sounds (SAVE): 8, after the factory's on PRESETS; blob 1 */
 #define NUSER 8u
 #define USER_VER 1u
+/* the engines (FM or not) of the keys' sound and the user's 8: blob 4, apart, so the saves above keep their sizes */
+#define ENG_MAGIC 0x4E455346u                   /* "FSEN" */
+static struct { uint32_t magic; uint8_t live, user[NUSER]; uint8_t pad[3]; } eng = {ENG_MAGIC, 0, {0}, {0}};
 static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
 static uint32_t nsounds(void) { return NPRESET + NUSER; }
 static int is_user(uint32_t i) { return i >= NPRESET && i < NPRESET + NUSER; }
@@ -132,6 +143,7 @@ static void load_preset(uint32_t i)              /* (the tempo stays: the groove
     set.preset = (uint8_t)(i % nsounds());
     for (k = 0; k < P_NPARAM; k++)
         set.p[k] = is_user(set.preset) ? user.p[set.preset - NPRESET][k] : PRESET[set.preset].p[k];
+    eng.live = is_user(set.preset) ? eng.user[set.preset - NPRESET] : PRESET[set.preset].eng;
 }
 static uint32_t next_preset(uint32_t i, int32_t e)   /* the factory's, then the user's that are used */
 {
@@ -157,6 +169,7 @@ static void track_preset(uint32_t h, int32_t e)
     for (k = 0; k < P_NPARAM; k++) fs_g.snd[h][k] = is_user(i) ? user.p[i - NPRESET][k] : PRESET[i].p[k];
     fs_g.snd_ok |= (uint8_t)(1u << h);
     fs_g.pad[h] = (uint8_t)(i + 1u);
+    fs_lane.pad[h] = is_user(i) ? eng.user[i - NPRESET] : PRESET[i].eng;   /* (its engine) */
 }
 static void step_preset(int32_t e)               /* PRESETS: the factory's, then the user's that are used */
 {
@@ -185,6 +198,10 @@ static void set_load(void)
         load_preset(0);
     }
     set_check();
+    if (blob_load(4, &eng, sizeof eng) || eng.magic != ENG_MAGIC) {   /* the engines: blob 4 (none yet: all ANALOG) */
+        uint32_t i; eng.magic = ENG_MAGIC; eng.live = 0; for (i = 0; i < NUSER; i++) eng.user[i] = 0;
+        if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
+    }
     if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) fs_groove_default();   /* the groove: blob 0 */
     fs_groove_check();
     if (fs_g.pad[0] > nsounds()) fs_g.pad[0] = 0;   /* HEX / CHORD: the preset they play (+ 1) */
@@ -203,6 +220,7 @@ static void set_apply(void)                      /* the settings into the sound 
 {
     uint32_t k;
     for (k = 0; k < P_NPARAM; k++) fs_p[k] = set.p[k];
+    fs_eng = eng.live < FS_NENG ? eng.live : 0u;
     fs_bpm = set.bpm;
     midi_ch = set.ch;
     fs_live_amp = (int32_t)(set.live * set.live) * 4 * 127 / 100;   /* (100 = unity, a square law) */
@@ -377,6 +395,18 @@ static void draw_page(uint32_t pg)
 #endif
                 v = pct * 127u / 100u;
             }
+        } else if (PAGE_P[pg][c] == -2) {        /* the engine */
+            name = "ENGINE";
+            put(s, eng.live ? "FM" : "ANALOG");
+            v = eng.live ? 127u : 0u;
+        } else if (PAGE_P[pg][c] == P_WAVE && eng.live) {   /* FM: WAVE is the modulator's ratio */
+            name = "RATIO";
+            v = set.p[P_WAVE];
+            put(s, FS_FM_RATIO_NAME[v * 12u / 128u]);
+        } else if (PAGE_P[pg][c] == P_ENVAMT && eng.live) {   /* FM: ENV is the index */
+            name = "FM AMT";
+            v = set.p[P_ENVAMT];
+            put_u(s, v);
         } else if (PAGE_P[pg][c] >= 0) {
             name = P_NAME[PAGE_P[pg][c]];
             v = set.p[PAGE_P[pg][c]];
@@ -438,6 +468,7 @@ static void take_commit(void)
     for (i = 0; i < P_NPARAM; i++) fs_g.snd[h][i] = set.p[i];   /* the sound it was played with */
     fs_g.snd_ok |= (uint8_t)(1u << h);
     fs_g.pad[h] = (uint8_t)(set.preset + 1u);   /* (the preset it was played with) */
+    fs_lane.pad[h] = eng.live;                  /* (and its engine) */
     g_set(t, (uint32_t)s, 1);
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
@@ -727,6 +758,7 @@ static void save_user(void)
     else for (i = 0; i < NUSER; i++) if (!(user.used >> i & 1u)) { slot = i; break; }
     if (slot == NUSER) { slot = user_next % NUSER; user_next++; }
     for (k = 0; k < P_NPARAM; k++) user.p[slot][k] = set.p[k];
+    eng.user[slot] = eng.live;
     user.used |= (uint8_t)(1u << slot);
     set.preset = (uint8_t)(NPRESET + slot);
     {
@@ -946,6 +978,8 @@ static void app_main(void)
                 if (k == 0u) set.root = (uint8_t)(((int32_t)set.root + e) % 12 + 12) % 12;
                 else if (k == 1u) set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200);
                 else if (k == 2u) set.ch = (uint8_t)clampi((int32_t)set.ch + e, 0, 16);
+            } else if (PAGE_P[page][k] == -2) { /* ENGINE: ANALOG / FM */
+                eng.live = e > 0 ? 1u : 0u;
             } else if (PAGE_P[page][k] >= 0) {
                 uint8_t *p = &set.p[PAGE_P[page][k]];
                 *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
@@ -1030,6 +1064,7 @@ static void app_main(void)
             sig = page | (uint32_t)set.bpm << 4 | (uint32_t)set.ch << 12 | (uint32_t)set.root << 17;
             if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22;   /* (the CPU figure, as it moves) */
             for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
+            sig = sig * 31u + eng.live;
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
         }
@@ -1038,9 +1073,9 @@ static void app_main(void)
 
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
-            if (dirty) { set_check(); settings_save(&set, sizeof set); dirty = 0; }
+            if (dirty) { set_check(); settings_save(&set, sizeof set); blob_save(4, &eng, sizeof eng); dirty = 0; }
             if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); blob_save(3, &fs_lane, sizeof fs_lane); gdirty = 0; }
-            if (udirty) { blob_save(1, &user, sizeof user); udirty = 0; }
+            if (udirty) { blob_save(1, &user, sizeof user); blob_save(4, &eng, sizeof eng); udirty = 0; }
         }
     }
 }
