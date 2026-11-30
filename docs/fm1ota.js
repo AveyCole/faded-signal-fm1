@@ -114,8 +114,8 @@ const FM1 = (() => {
     return null; }
   let onWait = null;
   async function waitFor(want, secs) { const end = Date.now() + secs * 1000;
+    try { await init(); } catch (_) {}   // once: Chrome adds the replugged FM-1 to this list itself
     while (Date.now() < end) {
-      try { await init(); } catch (_) {}   // the FM-1 re-enumerates (as "... Update"): get a fresh port list
       if (onWait) onWait([...access.inputs.values()].map(i => i.name + (i.state === "disconnected" ? " (gone)" : "")).join(", ") || "none");
       const d = await find(want); if (d) return d; await sleep(1000); } return null; }
   async function serve(link, image, finish, idle, progress) {
@@ -146,7 +146,7 @@ const FM1 = (() => {
       step("switching to update mode…"); await sleep(3000);
       ota = await waitFor(i => i.loader, 10);
       if (!ota) { step("now unplug the fm-1's usb cable and plug it back in. it carries on by itself"); ota = await waitFor(i => i.loader, 120); }
-      if (!ota) throw new Error("the update loader did not appear. Replug the USB cable and press connect, then install again");
+      if (!ota) throw new Error("the update loader did not appear (chrome sees: " + [...access.inputs.values()].map(i => i.name + " " + i.state).join(", ") + "). Replug the USB cable and press connect, then install again");
     }
     step("writing", 0);
     ota.link.send(UPGRADE); await sleep(2000);
