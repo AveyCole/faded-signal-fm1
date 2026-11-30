@@ -1,0 +1,12 @@
+# p-locks (after the 2.5 s intro): hold an on step + turn a knob = a lock (the step stays on); a tap on an on step = off
+3500 btn 11
+3800 keys 0x1
+4000 enc 2 6
+4200 shot
+4400 keys 0x0
+4600 shot
+4800 keys 0x1000
+5000 keys 0x0
+5200 shot
+5400 btn 12
+7500 end

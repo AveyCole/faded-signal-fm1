@@ -40,6 +40,29 @@ static void g_set(uint32_t t, uint32_t s, uint32_t on)
     else fs_g.steps[t][s >> 4] &= (uint16_t)~(1u << (s & 15u));
 }
 static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4u : fs_g.pages) * G_PS; }
+
+/* p-locks: a step's own PITCH DECAY COLOR SHAPE VOL PAN (0 = the track's, else the value + 1). Saved apart (blob 2), so a
+ * groove from before them loads as it was. */
+#define G_NLK 6u                                /* PITCH DECAY COLOR SHAPE VOL PAN */
+static uint8_t fs_lk[G_NT][G_NS][G_NLK];
+static uint32_t g_locked(uint32_t t, uint32_t s)
+{
+    uint32_t k;
+    for (k = 0; k < G_NLK; k++) if (fs_lk[t][s][k]) return 1;
+    return 0;
+}
+static void g_unlock(uint32_t t, uint32_t s) { uint32_t k; for (k = 0; k < G_NLK; k++) fs_lk[t][s][k] = 0; }
+static void g_params(uint32_t t, uint32_t s, uint8_t *p)   /* the track's six, with the step's locks */
+{
+    uint32_t k;
+    for (k = 0; k < G_NPARAM; k++) p[k] = fs_g.prm[t][k];
+    for (k = 0; k < G_NLK; k++) if (fs_lk[t][s][k]) p[k] = (uint8_t)(fs_lk[t][s][k] - 1u);
+}
+static void fs_lk_check(void)
+{
+    uint32_t t, s, k;
+    for (t = 0; t < G_NT; t++) for (s = 0; s < G_NS; s++) for (k = 0; k < G_NLK; k++) if (fs_lk[t][s][k] > 128u) fs_lk[t][s][k] = 0;
+}
 static volatile uint32_t fs_play;               /* the main loop: the groove runs */
 static volatile int32_t fs_gstep = -1;          /* the ISR: the step now (-1 = stopped) */
 static volatile uint32_t fs_gfrac;              /* ... and how far into it, 0..1023 */
@@ -127,7 +150,7 @@ static int32_t g_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo :
 static int32_t fs_step_note(uint32_t t, uint32_t s)   /* t: M_HEX or M_CHORD */
 {
     uint32_t n = fs_g.note[t - M_HEX][s];
-    return n ? (int32_t)n : (int32_t)fs_g.prm[t][G_PITCH];
+    return n ? (int32_t)n : fs_lk[t][s][G_PITCH] ? (int32_t)fs_lk[t][s][G_PITCH] - 1 : (int32_t)fs_g.prm[t][G_PITCH];
 }
 static uint32_t fs_step_len(uint32_t t, uint32_t s)
 {
@@ -156,7 +179,8 @@ static uint32_t g_hex_slot, g_chord_slot;
 #define G_CHORD_ID 0x200u                       /* 8 chords x 8 */
 static void g_trigger_synth(uint32_t t, uint32_t s)
 {
-    const uint8_t *p = fs_g.prm[t];
+    uint8_t p[G_NPARAM];
+    g_params(t, s, p);
     int32_t vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;               /* (vol / 127)^2, Q16 */
     int32_t amp = mul16(vol, 65011);                                 /* x 1.6 x the 3DS app's master (100 / 127)^2 */
     int32_t pan = ((int32_t)p[G_PAN] * 2 - 127) * 413;               /* +-0.8 */
@@ -206,15 +230,17 @@ static int32_t fs_softclip(int32_t x)            /* engine.c's x (27 + x^2) / (2
     x12 = x >> 4; x2 = (x12 * x12) >> 12;
     return ((x12 * ((110592 + x2) >> 4)) / ((110592 + 9 * x2) >> 4)) << 4;
 }
-static void g_trigger_drum(uint32_t t)
+static void g_trigger_drum(uint32_t t, uint32_t st)
 {
-    const uint8_t *p = fs_g.prm[t];
+    uint8_t p[G_NPARAM];
     const fs_kit_t *kit = &FS_KIT[fs_g.kit % G_NKIT];
     fs_dv_t *v = &g_dv[t];
     int32_t drift = ONE + mul16(fs_noise(), kit->det), vol = (int32_t)(p[G_VOL] * p[G_VOL]) * 4;
     int32_t c = p[G_COLOR] * 516, s = p[G_SHAPE] * 516;               /* 0..1, Q16 */
-    uint32_t dec = FS_DECAY_SAMP[p[G_DECAY]], i;
-    v->on = 0;                                  /* (the ISR is the only reader: no race, but be tidy) */
+    uint32_t dec, i;
+    g_params(t, st, p);
+    dec = FS_DECAY_SAMP[p[G_DECAY]];
+    v->on = 0;                                 /* (the ISR is the only reader: no race, but be tidy) */
     v->type = (uint8_t)t; v->age = 0;
     v->env = v->env2 = v->penv = 1 << 24;
     v->emul = fs_ecoef(dec);
@@ -325,7 +351,7 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
                 for (t = 0; t < G_NT; t++) {
                     if (fs_skip[t] == (int8_t)st) { fs_skip[t] = -1; continue; }
                     if (g_on(t, st) && !(fs_g.mute >> t & 1u)) {
-                        if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t);
+                        if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t, st);
                     }
                 }
                 g_left += g_steplen8(st);

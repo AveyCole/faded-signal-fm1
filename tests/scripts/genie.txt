@@ -1,0 +1,18 @@
+# Sequence Genie: GLO on the GROOVE page (the lamp), generate on HEX, undo
+3500 btn 11
+3700 enc 1 4
+3900 btn 7
+4300 shot
+5500 shot
+5700 btn 9
+5900 shot
+6100 enc 0 18
+6300 enc 2 1
+6500 btn 9
+6700 shot
+6900 btn 0
+7100 shot
+7300 btn 7
+7600 shot
+7800 btn 12
+9800 end

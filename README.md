@@ -8,7 +8,7 @@ A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
 
 - **Synth:** 8 voices, 16 factory sounds plus 8 user slots, scale-locked keys, arpeggiator, tape age / wow / noise.
 - **Groovebox:** 6 tracks (KICK, SNARE, METAL, PERC, HEX, CHORD), up to 64 steps (4 pages of 16), 6 drum kits,
-  global swing. HEX and CHORD each keep the sound they were recorded with.
+  global swing, p-locks on every step, and the Sequence Genie. HEX and CHORD each keep the sound they were recorded with.
 - **Mixer:** per-track volumes, live-keys level and swing on the EDIT page.
 - **Drop-in FX:** STUTTER, TAPESTOP, REVERSE, LOWPASS, HIGHPASS, RADIO, LO-FI, WARP, VINYL, GATE, DUB, WASH,
   held or latched from the keys.
@@ -37,7 +37,9 @@ switch to another firmware. Installing firmware is at your own risk.
 | SEQ | groove page: KNOBs edit the selected track, SEL for VOL / PAN / PAGES / TEMPO, OCT-/+ flip pages, PRESETS changes the kit |
 | EDIT | mixer: KICK SNARE METAL PERC, SEL for HEX CHORD LIVE SWING |
 | FX | FX page (white keys hold FX, SEL hold/latch, KNOB 1/2 = X/Y); press again for TAPE |
-| ARP | arpeggiator on/off (on the groove page: clear the track) |
+| ARP | arpeggiator on/off (on the groove page: clear the track; holding a step: unlock it) |
+| Hold a step + turn a knob | p-lock that step: PITCH, DECAY, COLOR, SHAPE (SEL: VOL, PAN). Locked steps show a dot; tap an on step to remove it |
+| GLO (on the groove page) | Sequence Genie (the 3DS version's): SELECT picks a row, any knob sets it, ALGORITHM the track, SAVE generates, OCT- undoes, OCT+ cancels a queued one, GLO back |
 | SAVE | save the sound to a user slot (on the groove page: save the groove) |
 
 ## Build
