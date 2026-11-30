@@ -2,7 +2,8 @@
 /* Faded Signal for FM-1: the DX engine, six operators a voice as a DX7 patch has them (fs_dx7.h, from a cart by
  * tools/dx7_to_fs.py --header): the 32 algorithms, feedback, each operator's ratio or fixed frequency, detune, output
  * level and 4-rate / 4-level envelope. Not here: keyboard scaling, velocity, the LFO and the pitch envelope. Levels:
- * 0.75 dB a step, as the DX7's (2^(-steps / 8)); a modulator at full swings the phase 2 cycles.
+ * 0.75 dB a step, as the DX7's (2^(-steps / 8)), its curve below 20 as the DX7 scales it; a modulator at full swings the
+ * phase a cycle, as the DX7's. The patch's transpose; velocity as a medium touch (each operator's sensitivity).
  * Called from fs_audio's voice loop: fs_dx_block once a block (the envelopes, the steps), fs_dx_tick a sample. */
 #pragma once
 #include "fs_dx7.h"
@@ -68,6 +69,17 @@ static int32_t dx_amp[6], dx_damp[6], dx_fbscale, dx_carscale;
 static uint32_t dx_inc[6], dx_n[6];
 static uint8_t dx_src[6][4], dx_car, dx_fbs, dx_fbd;
 
+/* a level 0..99 (Q16) -> its attenuation in DX steps (Q16): 99 - level above 20, the DX7's steeper curve below
+ * (its output level table: 0 5 9 .. 46 for 0..19, then level + 28, of 127) */
+static const uint8_t FS_DX_LO[21] = {0, 5, 9, 13, 17, 20, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 42, 43, 45, 46, 48};
+static int32_t fs_dx_att(int32_t l_q16)
+{
+    int32_t i, f;
+    if (l_q16 >= (20 << 16)) return (99 << 16) - l_q16;
+    if (l_q16 < 0) l_q16 = 0;
+    i = l_q16 >> 16; f = l_q16 & 0xFFFF;
+    return (127 << 16) - (((int32_t)FS_DX_LO[i] << 16) + (int32_t)(FS_DX_LO[i + 1] - FS_DX_LO[i]) * f);
+}
 static int32_t fs_dx_level(int32_t att_q16)      /* attenuation in DX steps (Q16) -> amplitude, Q16 */
 {
     int32_t oct_q8;
@@ -94,21 +106,21 @@ static void fs_dx_block(uint32_t vi, const fs_dxpatch_t *p, uint32_t m, uint32_t
         if (d->lvl[i] < target) { d->lvl[i] += step; if (d->lvl[i] >= target) { d->lvl[i] = target; if (st < 2u) d->st[i] = (uint8_t)(st + 1u); } }
         else if (d->lvl[i] > target) { d->lvl[i] -= step; if (d->lvl[i] <= target) { d->lvl[i] = target; if (st < 2u) d->st[i] = (uint8_t)(st + 1u); } }
         else if (st < 2u) d->st[i] = (uint8_t)(st + 1u);
-        att = ((99 << 16) - d->lvl[i]) + ((99 - (int32_t)o->ol) << 16);
+        att = fs_dx_att(d->lvl[i]) + fs_dx_att((int32_t)o->ol << 16) + (int32_t)o->kvs * 106496;   /* (velocity: 1.6 steps a unit) */
         if (!(al->car >> i & 1u)) att += mod_cut;
         else ncar++;
         a = fs_dx_level(att);
         dx_amp[i] = d->amp[i];
         dx_damp[i] = (a - d->amp[i]) / (int32_t)m;
         d->amp[i] = a;
-        dx_inc[i] = o->fixed ? o->inc : (uint32_t)(((uint64_t)base_inc * o->ratio) >> 16);
+        dx_inc[i] = o->fixed ? o->inc : (uint32_t)(((((uint64_t)base_inc * p->tmul) >> 16) * o->ratio) >> 16);
         if (o->det != 7u) dx_inc[i] = (uint32_t)(((uint64_t)dx_inc[i] * pitch_q16(((int32_t)o->det - 7) * 41)) >> 16);
         for (j = 0, k = 0; j < 6u; j++) if (al->mod[i] >> j & 1u) dx_src[i][k++] = (uint8_t)j;
         dx_n[i] = k;
     }
     dx_car = al->car;
     dx_fbs = (uint8_t)(al->fbs - 1u); dx_fbd = (uint8_t)(al->fbd - 1u);
-    dx_fbscale = p->fb ? (16384 >> (7u - p->fb)) : 0;   /* 7: a quarter (half a cycle at full) */
+    dx_fbscale = p->fb ? (32768 >> (7u - p->fb)) : 0;   /* 7: a half (half a cycle at full, as the DX7's) */
     dx_carscale = FS_DX_CARSCALE[ncar ? ncar : 1u];
 }
 
@@ -121,7 +133,7 @@ static int32_t fs_dx_tick(uint32_t vi)           /* a sample, Q16 */
         int32_t m = 0;
         for (k = 0; k < dx_n[i]; k++) m += o[dx_src[i][k]];
         if (i == dx_fbd) m += mul16((d->fb1 + d->fb2) >> 1, dx_fbscale);
-        o[i] = (FS_SINE[(d->ph[i] + ((uint32_t)m << 17)) >> 20] * (dx_amp[i] >> 1)) >> 14;   /* (the table: the polynomial's cost x 6 a voice) */
+        o[i] = (FS_SINE[(d->ph[i] + ((uint32_t)m << 16)) >> 20] * (dx_amp[i] >> 1)) >> 14;   /* (a modulator at full: a cycle; a table: x 6 a voice) */
         dx_amp[i] += dx_damp[i];
         d->ph[i] += dx_inc[i];
         if (dx_car >> i & 1u) sum += o[i];
