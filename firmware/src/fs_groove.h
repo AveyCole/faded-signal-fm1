@@ -59,12 +59,19 @@ static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4
 #define FS_LK_MAGIC 0x4B4C5346u                 /* "FSLK": blob 2 is the locks only with it (not another firmware's data) */
 static struct { uint32_t magic; uint8_t lk[G_NT][G_NS][G_NLK]; } fs_lkf;
 /* (v2.5) each step's CHANCE, VELO, NUDGE and RATCH: blob 5, apart, so the saves above keep their sizes.
- *   cha  0 always; 1..9 10..90 %; 10..15 the loop's 1:2 2:2 1:4 2:4 3:4 4:4 (plays on that pass of the pattern)
+ *   cha  0 always; 1..99 that %; 100.. the loop's A:B, B 2..8 (1:2 2:2 1:3 .. 8:8: plays on pass A of every B)
  *   vel  0 full; 1..127 the hit's level ((v / 127)^2)
  *   nud  -11..11: 24ths of the lane's step, early or late
  *   rat  0, 1 one hit; 2..4 that many, even across the step */
-#define FS_ST_MAGIC 0x54535346u                 /* "FSST" */
-#define G_NCHA 16u
+#define FS_ST_MAGIC 0x32535346u                 /* "FSS2" (the test build's "FSST": chance coded otherwise) */
+#define G_NCHA (100u + 35u)
+static void g_cha_ab(uint32_t c, uint32_t *a, uint32_t *b)   /* c 100..: its A and B */
+{
+    uint32_t i = c - 100u;
+    *b = 2u;
+    while (i >= *b) { i -= *b; (*b)++; }
+    *a = i + 1u;
+}
 static struct { uint32_t magic; int8_t nud[G_NT][G_NS]; uint8_t cha[G_NT][G_NS], vel[G_NT][G_NS], rat[G_NT][G_NS]; } fs_stx;
 static void fs_stx_clear(void)
 {
@@ -443,11 +450,11 @@ static void g_push(uint32_t t, uint32_t st, int32_t w, uint32_t r)
 }
 static int g_chance(uint32_t t, uint32_t st, uint32_t loop)
 {
-    static const uint8_t CN[6][2] = {{0, 2}, {1, 2}, {0, 4}, {1, 4}, {2, 4}, {3, 4}};
-    uint32_t c = fs_stx.cha[t][st];
+    uint32_t c = fs_stx.cha[t][st], a, b;
     if (!c) return 1;
-    if (c < 10u) return fs_xr() % 10u < c;
-    return loop % CN[c - 10u][1] == CN[c - 10u][0];
+    if (c < 100u) return fs_xr() % 100u < c;
+    g_cha_ab(c, &a, &b);
+    return loop % b == a - 1u;
 }
 static void g_sched(uint32_t t, uint32_t st, uint32_t loop, int32_t at, int32_t L)   /* a step's hits, from now */
 {

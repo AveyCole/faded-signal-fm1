@@ -30,12 +30,12 @@ int main(void)
     if (g_fire_n < 2u || (int32_t)g_fire_at[0] - 4 * S < S / 4 - 4 || (int32_t)g_fire_at[0] - 4 * S > S / 4 + 4 ||
         8 * S - (int32_t)g_fire_at[1] < S / 4 - 4 || 8 * S - (int32_t)g_fire_at[1] > S / 4 + 4) { puts("FAIL nudge"); fail = 1; }
     /* 3 chance 1:2 on step 0: plays on loops 0, 2, 4 of 6 */
-    reset(); fs_g.steps[M_KICK][0] = 1u; fs_stx.cha[M_KICK][0] = 10;
+    reset(); fs_g.steps[M_KICK][0] = 1u; fs_stx.cha[M_KICK][0] = 100;   /* 1:2 */
     fs_play = 1; run(S * 16 * 6 - 100);
     printf("1:2 over 6 loops: %u hits\n", (unsigned)g_fire_n);
     if (g_fire_n != 3u) { puts("FAIL 1:2"); fail = 1; }
     /* 4 chance 50 % on all 16 steps over 8 loops: about half */
-    reset(); fs_g.steps[M_KICK][0] = 0xFFFFu; for (i = 0; i < 16u; i++) fs_stx.cha[M_KICK][i] = 5;
+    reset(); fs_g.steps[M_KICK][0] = 0xFFFFu; for (i = 0; i < 16u; i++) fs_stx.cha[M_KICK][i] = 50;
     fs_play = 1; run(S * 16 * 8 - 100); n = g_fire_n;
     printf("50%% over 128 steps: %u hits\n", (unsigned)n);
     if (n < 40u || n > 88u) { puts("FAIL 50%"); fail = 1; }
@@ -48,6 +48,12 @@ int main(void)
     reset(); fs_play = 1; run(S * 16 - 300); fs_play = 0; run(256);
     printf("clock: F8 %u FA %u FC %u\n", (unsigned)g_rt_n[0], (unsigned)g_rt_n[1], (unsigned)g_rt_n[2]);
     if (g_rt_n[0] != 96u || g_rt_n[1] != 1u || g_rt_n[2] != 1u) { puts("FAIL clock"); fail = 1; }
+    /* 7 chance 2:3 on step 0 over 9 loops: loops 1, 4, 7 */
+    { uint32_t a, b, c; for (c = 100u; c < G_NCHA; c++) { g_cha_ab(c, &a, &b); if (a == 2u && b == 3u) break; }
+      reset(); fs_g.steps[M_KICK][0] = 1u; fs_stx.cha[M_KICK][0] = (uint8_t)c; fs_play = 1; run(S * 16 * 9 - 300);
+      printf("2:3 over 9 loops: %u hits at", (unsigned)g_fire_n); for (i = 0; i < g_fire_n; i++) printf(" %u", (unsigned)(g_fire_at[i] / (uint32_t)(S * 16))); printf("\n");
+      if (g_fire_n != 3u || g_fire_at[0] / (uint32_t)(S * 16) != 1u) { puts("FAIL 2:3"); fail = 1; }
+      g_cha_ab(G_NCHA - 1u, &a, &b); printf("last condition %u:%u\n", (unsigned)a, (unsigned)b); if (a != 8u || b != 8u) { puts("FAIL table"); fail = 1; } }
     puts(fail ? "FAILED" : "all step tests pass");
     return (int)fail;
 }

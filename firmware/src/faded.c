@@ -641,7 +641,6 @@ static void rec_off(uint32_t note)
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM"};
 static const char *const G_PNAME[4][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"SPEED", "", "", ""},
                                           {"CHANCE", "VELO", "NUDGE", "RATCH"}};
-static const char *const G_CHA_NAME[6] = {"1:2", "2:2", "1:4", "2:4", "3:4", "4:4"};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
@@ -707,7 +706,7 @@ static void draw_gparams(void)
             if (g_held < 0) { put(s, "-"); v = 0; }
             else {
                 uint32_t hs = (uint32_t)g_held, x;
-                if (c == 0u) { x = fs_stx.cha[g_track][hs]; if (!x) put(s, "100%"); else if (x < 10u) put(put_u(s, x * 10u), "%"); else put(s, G_CHA_NAME[x - 10u]); v = x * 127u / (G_NCHA - 1u); }
+                if (c == 0u) { x = fs_stx.cha[g_track][hs]; if (!x) put(s, "100%"); else if (x < 100u) put(put_u(s, x), "%"); else { uint32_t a, b; g_cha_ab(x, &a, &b); put_u(put(put_u(s, a), ":"), b); } v = (x == 0u ? 0u : x < 100u ? 100u - x : x) * 127u / (G_NCHA - 1u); }
                 else if (c == 1u) { x = fs_stx.vel[g_track][hs]; if (x) put_u(s, x); else put(s, "FULL"); v = x ? x : 127u; }
                 else if (c == 2u) { int32_t nd = fs_stx.nud[g_track][hs]; if (nd < 0) { s[0] = '-'; put_u(s + 1, (uint32_t)-nd); } else if (nd) { s[0] = '+'; put_u(s + 1, (uint32_t)nd); } else put(s, "0"); v = (uint32_t)(nd + 11) * 127u / 22u; }
                 else { x = fs_stx.rat[g_track][hs]; put_u(s, x < 2u ? 1u : x); v = (x < 2u ? 1u : x) * 127u / 4u; }
@@ -1262,7 +1261,11 @@ static void app_main(void)
                     uint32_t s;
                     if (g_held < 0) { say("HOLD A STEP", ""); continue; }
                     s = (uint32_t)g_held; g_turned = 1;
-                    if (k == 0u) fs_stx.cha[g_track][s] = (uint8_t)clampi((int32_t)fs_stx.cha[g_track][s] + e, 0, G_NCHA - 1);
+                    if (k == 0u) {             /* (the knob: 100 %, 99 .. 1 %, then 1:2 .. 8:8) */
+                        int32_t c = fs_stx.cha[g_track][s], pos = c == 0 ? 0 : c < 100 ? 100 - c : c;
+                        pos = clampi(pos + e, 0, (int32_t)G_NCHA - 1);
+                        fs_stx.cha[g_track][s] = (uint8_t)(pos == 0 ? 0 : pos < 100 ? 100 - pos : pos);
+                    }
                     else if (k == 1u) { int32_t x = fs_stx.vel[g_track][s] ? fs_stx.vel[g_track][s] : 127; x = clampi(x + e * 4, 1, 127); fs_stx.vel[g_track][s] = (uint8_t)(x == 127 ? 0 : x); }
                     else if (k == 2u) fs_stx.nud[g_track][s] = (int8_t)clampi((int32_t)fs_stx.nud[g_track][s] + e, -11, 11);
                     else { int32_t x = fs_stx.rat[g_track][s] < 2u ? 1 : fs_stx.rat[g_track][s]; fs_stx.rat[g_track][s] = (uint8_t)clampi(x + e, 1, 4); }
