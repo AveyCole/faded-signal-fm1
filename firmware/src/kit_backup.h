@@ -170,12 +170,16 @@ static int backup_poll(void)
     const uint8_t *p;
     uint32_t n, w;
     int reboot = 0;
-    if (ota_frame_get(&p, &n) && (w = bk_handle(p, n, &reboot)) != 0) {
-        ota_frame_done();
+    if (ota_frame_get(&p, &n)) {
+        if ((w = bk_handle(p, n, &reboot)) != 0) {
+            ota_frame_done();
 #ifndef DINGHY_HOST
-        if (usb.config) ota_wire_send(bk_out, w);
+            if (usb.config) ota_wire_send(bk_out, w);
 #endif
-        if (reboot) bk_restart();
+            if (reboot) bk_restart();
+        } else if (bk_lock || (n >= 3u && p[0] == BK_HDR0 && p[1] == BK_HDR1 && p[2] == BK_HDR2))
+            ota_frame_done();                    /* ours but damaged (bytes lost on the way), or anything during a restore:
+                                                  * let it go, else every frame after it is dropped; the page asks again */
     }
     if (bk_lock && !bk_drawn) {
         bk_drawn = 1;

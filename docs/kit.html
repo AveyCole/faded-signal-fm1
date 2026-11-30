@@ -79,7 +79,7 @@ ul { margin: 4px 0; padding-left: 18px; }
 
 <script>
 "use strict";
-const KIT_AT = 0xB7000, KIT_SECT = 40, HDR = 256, RATE = 22050;
+const KIT_AT = 0xB7000, KIT_SECT = 40, HDR = 256, RATE = 22050, CHUNK = 128;   // (small writes: phones' USB MIDI drops long ones now and then)
 const CAP = Math.floor((KIT_SECT * 4096 - HDR) / 2);           // samples, all four
 const TRACKS = ["KCK", "SNR", "MTL", "PRC"];
 const TAG = [0x7D, 0x44, 0x59];                                 // the backup protocol: F0 7D 'D' 'Y'
@@ -208,6 +208,7 @@ async function connect() {
         if (q.length) return q.shift();
         return new Promise(r => { const w = d => { clearTimeout(t); r(d); }; waiters.push(w);
           const t = setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) waiters.splice(i, 1); r(null); }, ms); }); },
+      raw(b) { try { out.send(b); } catch (_) {} },
       close() { inp.removeEventListener("midimessage", on); try { inp.close(); } catch (_) {} try { out.close(); } catch (_) {} } };
     await sleep(200);
     const h = await link.ask([0], 1500);
@@ -231,17 +232,21 @@ async function writeKit(img) {
     if (!reg) throw new Error(`${dev.name} has no kit area: install Faded Signal 2.6 or newer first`);
     const sectors = img ? Math.ceil(img.length / 4096) : 1;
     if (sectors > reg.sect) throw new Error("the kit is bigger than the FM-1's kit area");
-    const steps = sectors + (img ? Math.ceil(img.length / 256) : 0); let done = 0;
+    const steps = sectors + (img ? Math.ceil(img.length / CHUNK) : 0); let done = 0;
     for (let s = 0; s < sectors; s++) {
       const r = await dev.link.ask([2, ...addr(KIT_AT + s * 4096)]);
       if (!r || r[8] !== 0) throw new Error("erasing failed at sector " + s + (r ? " (code " + r[8] + ")" : " (no answer)"));
       bar(++done / steps); log(`erasing ${s + 1} / ${sectors}`);
     }
-    if (img) for (let o = 0; o < img.length; o += 256) {
-      const chunk = img.subarray(o, Math.min(img.length, o + 256));
-      let r = await dev.link.ask([3, ...addr(KIT_AT + o), ...pack7(chunk)]);
-      if (!r) r = await dev.link.ask([3, ...addr(KIT_AT + o), ...pack7(chunk)]);   // (one retry: a write into erased flash is safe to repeat)
-      if (!r || r[8] !== 0) throw new Error("writing failed at byte " + o + (r ? " (code " + r[8] + ")" : " (no answer)"));
+    if (img) for (let o = 0; o < img.length; o += CHUNK) {
+      const chunk = img.subarray(o, Math.min(img.length, o + CHUNK)), msg = [3, ...addr(KIT_AT + o), ...pack7(chunk)];
+      let r = null;
+      for (let tries = 0; tries < 4 && !r; tries++) {           // (the same bytes again into the same place are harmless)
+        if (tries) { dev.link.raw([0xF7]); await sleep(150 * tries); }   // a lone F7 ends whatever the FM-1 half-heard
+        r = await dev.link.ask(msg, 1500);
+      }
+      if (!r || r[8] !== 0) throw new Error("writing failed at byte " + o + (r ? " (code " + r[8] + ")" : " (no answer)") +
+        ". Unplug and replug the FM-1, then send again");
       bar(++done / steps); if (!(o & 4095)) log(`writing ${Math.round(o / img.length * 100)}%`);
     }
     await dev.link.ask([4], 1500);                               // DONE: the FM-1 restarts and reads it
