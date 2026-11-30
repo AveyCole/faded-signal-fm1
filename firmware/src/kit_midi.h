@@ -31,7 +31,11 @@ static volatile uint32_t midi_mod, midi_vol = 127, midi_sustain;
 static uint32_t mk_sus[4];                      /* notes let go while the pedal was down: bit n */
 static uint8_t mk_back[4];                      /* a message left for the main loop (LCD_IDLE met a program change) */
 
-static uint32_t midi_out_ch(void) { return midi_ch ? midi_ch - 1u : 0u; }
+static uint8_t midi_och;                        /* (Faded Signal) 0: as midi_ch; 1..16 the keys' notes go out there */
+static uint32_t midi_out_ch(void) { return midi_och ? midi_och - 1u : midi_ch ? midi_ch - 1u : 0u; }
+#ifdef MIDI_THRU
+static void MIDI_THRU(int src, uint8_t st, uint8_t d1, uint8_t d2);   /* each message as it came (src 1 USB, 2 TRS) */
+#endif
 
 static void mk_note(uint32_t on, uint32_t note, uint32_t vel)   /* through the pedal */
 {
@@ -75,6 +79,9 @@ static void midi_poll(uint32_t notes_only)
         uint32_t ty;
         if (mk_back[3]) { st = mk_back[0]; d1 = mk_back[1]; d2 = mk_back[2]; src = mk_back[3]; mk_back[3] = 0; }
         else if ((src = midi_get(&st, &d1, &d2)) == 0) break;
+#ifdef MIDI_THRU
+        else MIDI_THRU(src, st, d1, d2);
+#endif
         if (st >= 0xF0u) continue;              /* (clock and transport: kit_clock.h took them as they came) */
         if (midi_ch && (st & 15u) != midi_ch - 1u) continue;   /* not our channel */
         ty = st & 0xF0u;

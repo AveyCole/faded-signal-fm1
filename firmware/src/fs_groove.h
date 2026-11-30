@@ -331,6 +331,46 @@ static uint32_t g_hex_slot, g_chord_slot;
 #define G_FM_ID 0x300u                          /* the FM lane's 32 */
 static uint32_t g_fm_slot;
 #define G_CHORD_ID 0x200u                       /* 8 chords x 8 */
+/* (v2.7) MIDI: the keys' OUT channel (0 as IN), THRU (the TRS jack's messages on to USB), and each track's notes out:
+ * its channel (0 off) and, for the drums, its note. Kept in blob 3 after the lanes (fs_lane) */
+#define FS_MIDI_MAGIC 0x494D5346u               /* "FSMI" */
+static struct { uint32_t magic; uint8_t och, thru, ch[G_NT], note[4], pad[3]; } fs_midi = {FS_MIDI_MAGIC, 0, 0, {0}, {36, 38, 42, 39}, {0}};
+static void fs_midi_check(void)
+{
+    uint32_t i;
+    if (fs_midi.och > 16u) fs_midi.och = 0;
+    fs_midi.thru &= 1u;
+    for (i = 0; i < G_NT; i++) if (fs_midi.ch[i] > 16u) fs_midi.ch[i] = 0;
+    for (i = 0; i < 4u; i++) fs_midi.note[i] &= 127u;
+}
+#ifdef DINGHY_HOST
+static uint32_t g_mout_n, g_mout[64][3];        /* (the host's tests: what went out) */
+#define G_MOUT(s, a, b) do { if (g_mout_n < 64u) { g_mout[g_mout_n][0] = (s); g_mout[g_mout_n][1] = (a); g_mout[g_mout_n][2] = (b); } g_mout_n++; } while (0)
+#else
+#define G_MOUT(s, a, b) midi_out_event((uint32_t)(s) >> 4 | (uint32_t)(s) << 8 | (uint32_t)(a) << 16 | (uint32_t)(b) << 24)
+#endif
+#define G_MQ 32u                                /* notes out waiting for their note-off */
+static struct { int32_t left; uint8_t st, note; } g_moff[G_MQ];
+static uint32_t g_moff_n;
+static uint8_t g_xmvel = 100;                   /* the hit being fired: its MIDI velocity (VELO, else 100) */
+static void g_moff_at(uint32_t i) { G_MOUT(g_moff[i].st, g_moff[i].note, 0); g_moff[i] = g_moff[--g_moff_n]; }
+static void g_midi_note(uint32_t t, int32_t note, int32_t len)   /* (the ISR) a track's note out, its off after len samples */
+{
+    uint32_t ch = fs_midi.ch[t], i;
+    uint8_t st;
+    if (!ch || note < 0 || note > 127) return;
+    st = (uint8_t)(0x80u | (ch - 1u));
+    for (i = 0; i < g_moff_n; i++) if (g_moff[i].st == st && g_moff[i].note == (uint8_t)note) { g_moff_at(i); break; }   /* (again: ends first) */
+    if (g_moff_n >= G_MQ) g_moff_at(0);
+    G_MOUT(0x90u | (ch - 1u), (uint32_t)note, g_xmvel);
+    g_moff[g_moff_n].left = len < 64 ? 64 : len; g_moff[g_moff_n].st = st; g_moff[g_moff_n].note = (uint8_t)note; g_moff_n++;
+}
+static void g_midi_tick(uint32_t n)              /* once a block: the notes whose time is up */
+{
+    uint32_t i;
+    for (i = 0; i < g_moff_n;) { g_moff[i].left -= (int32_t)n; if (g_moff[i].left <= 0) g_moff_at(i); else i++; }
+}
+static void g_midi_all_off(void) { while (g_moff_n) g_moff_at(0); }
 static int32_t g_xvel = ONE;                   /* the hit being fired: its level (VELO, Q16) and how many share its step (RATCH) */
 static uint32_t g_xdiv = 1;
 static void g_trigger_synth(uint32_t t, uint32_t s)
@@ -349,6 +389,7 @@ static void g_trigger_synth(uint32_t t, uint32_t s)
         uint32_t atk = pitch_q16(((int32_t)p[G_SHAPE] - 64) * 1536), *slot = t == M_FM ? &g_fm_slot : &g_hex_slot;
         fs_seq_note((uint16_t)((t == M_FM ? G_FM_ID : G_HEX_ID) + *slot), (uint8_t)g_clamp(note, 12, 120), amp, gate, pan,
                     bright, atk, rel, t == M_FM ? 3u : 1u);
+        g_midi_note(t, g_clamp(note, 12, 120), gate);
         *slot = (*slot + 1u) & 31u;
     } else {
         int32_t nn[G_CHORD_MAX];
@@ -359,9 +400,11 @@ static void g_trigger_synth(uint32_t t, uint32_t s)
         } else
             n = fs_chord(g_clamp(note, 24, 100), p[G_SHAPE], nn);
         amp = mul16(amp, 36045);                /* x 0.55 a note */
-        for (k = 0; k < n; k++)
+        for (k = 0; k < n; k++) {
             fs_seq_note((uint16_t)(G_CHORD_ID + g_chord_slot * 8u + k), (uint8_t)g_clamp(nn[k], 12, 120), amp, gate,
                         pan + ((int32_t)(2u * k) - (int32_t)(n - 1u)) * 3932, bright, ONE, rel, 2);
+            g_midi_note(t, g_clamp(nn[k], 12, 120), gate);
+        }
         g_chord_slot = (g_chord_slot + 1u) & 7u;
     }
 }
@@ -398,6 +441,7 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
     int32_t drift, vol, c, s;
     uint32_t dec, i;
     g_params(t, st, p);                          /* the track's, with the step's locks: before anything reads p */
+    g_midi_note(t, fs_midi.note[t], 2205);      /* (out, if the track has a channel: 50 ms) */
     if (fs_g.kit == G_KIT_USER && g_uk_ok && g_uk.s[t].len > 1u) {   /* the user's sample */
         uint32_t base = (uint32_t)(((uint64_t)g_uk.rate << 16) / 44100u), c1 = (uint32_t)p[G_COLOR] + 1u;
         vol = mul16((int32_t)(p[G_VOL] * p[G_VOL]) * 4, g_xvel);
@@ -560,6 +604,7 @@ static void g_fire(uint32_t t, uint32_t st, uint32_t r)
 #endif
     uint32_t v = fs_stx.vel[t][st];
     g_xvel = v ? (int32_t)(v * v) * 4 : ONE;
+    g_xmvel = (uint8_t)(v ? v : 100u);
     g_xdiv = r;
     if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t, st);
     g_xvel = ONE; g_xdiv = 1;
@@ -583,9 +628,10 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
     uint32_t play = fs_play, i, t;
     if (play && !g_prev_play) { fs_gstep = -1; fs_gq = -1; g_left = 0; g_clk_n = 0; G_RT(0xFAu);
         for (t = 0; t < G_NT; t++) { fs_skip[t] = -1; fs_tstep[t] = -1; g_pqn[t] = 0; } }
-    if (!play && g_prev_play) { g_release_all(); fs_gstep = -1; fs_gq = -1; g_clk_n = 0; G_RT(0xFCu);
+    if (!play && g_prev_play) { g_release_all(); g_midi_all_off(); fs_gstep = -1; fs_gq = -1; g_clk_n = 0; G_RT(0xFCu);
         for (t = 0; t < G_NT; t++) { fs_tstep[t] = -1; g_pqn[t] = 0; } }
     g_prev_play = play;
+    if (g_moff_n) g_midi_tick(n);
     for (i = 0; i < n; i++) {
         int32_t l = 0, r = 0;
         if (play) {
