@@ -97,6 +97,7 @@ typedef struct {
     int32_t amp, bright;                        /* the groove's notes: level (Q16), cutoff offset (Q8 semitones) */
     int32_t gate;                               /* samples to the release, -1 = held by a key */
     uint32_t atk_mul, rel_mul;                  /* Q16: the attack's and the release's time x */
+    uint32_t rng;                               /* its own drift's dice (a voice may render on either core) */
 } fs_voice_t;
 static fs_voice_t fs_v[FS_NV];
 static volatile int32_t fs_live_amp = 65536;    /* the keys' level (the mixer's LIVE), Q16 */
@@ -123,7 +124,7 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
         int32_t pan;
         if (!v->active) {
             v->env = 0; v->ic1 = v->ic2 = 0;
-            v->ph1 = fs_xr(); v->ph2 = fs_xr(); v->ph3 = fs_xr(); v->ph4 = v->ph1; v->ph5 = v->ph2;
+            v->rng = fs_xr(); v->ph1 = fs_xr(); v->ph2 = fs_xr(); v->ph3 = fs_xr(); v->ph4 = v->ph1; v->ph5 = v->ph2;
             v->drift = 0;
         }
         v->active = 1; v->id = id; v->stage = 0; v->note = note;
@@ -237,51 +238,21 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 
 #include "fs_fx.h"                              /* the drop-in FX (the FX page) */
 
-/* ---- the render: one ISR block (n frames), added into out (Q15 L R) */
-static void fs_audio(int32_t *out, uint32_t n)
+/* ---- the voices: the four sounds a voice may play (0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's), worked out
+ * once a block; then voices lo..hi-1 into L R. Core 0 renders the first half, core 1 (when it runs) the second */
+typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng; } fs_bank_t;
+static fs_bank_t fs_bk[4];
+static int32_t fs_vbend, fs_vpw;
+static uint32_t fs_vn;
+static int32_t syn1_l[256], syn1_r[256];        /* core 1's half */
+static uint32_t vxr(fs_voice_t *v) { uint32_t r = v->rng ? v->rng : 0x2545F491u ^ (uint32_t)(uintptr_t)v; r ^= r << 13; r ^= r >> 17; r ^= r << 5; v->rng = r; return r; }
+static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
 {
-    static int32_t syn_l[256], syn_r[256], drm_l[256], drm_r[256];
-    uint32_t i, vi, b;
-    /* the events the main loop queued */
-    while (fs_ev_r != fs_ev_w) {
-        fs_ev_t e = fs_evq[fs_ev_r % FS_EVN];
-        fs_ev_r++;
-        if (e.type == EV_ON) fs_note_on(e.id, e.note);
-        else if (e.type == EV_OFF) fs_note_off(e.id);
-        else for (vi = 0; vi < FS_NV; vi++) if (fs_v[vi].active) { fs_v[vi].stage = 2; fs_v[vi].id = 0xFFFFu; }
-    }
-    if (n > 256u) n = 256u;
-    for (i = 0; i < n; i++) syn_l[i] = syn_r[i] = 0;
-    fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
-
-    {   /* ---- the voices */
-        /* the four sounds a voice may play: 0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's (as they were recorded: fs_g.snd) */
-        struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng; } bk[4];
-        uint32_t bi;
-        const int32_t bend = bend_q12();
-        for (bi = 0; bi < 4u; bi++) {
-            const volatile uint8_t *pp = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_g.snd[bi - 1u] : fs_p;   /* (not recorded yet: the keys') */
-            int32_t att_p = pp[P_ATTACK], rel_p = pp[P_RELEASE];
-            bk[bi].wave = pp[P_WAVE] * 516;                          /* Q16 */
-            bk[bi].sub = pp[P_SUB] * 516;
-            bk[bi].sus = (int32_t)pp[P_SUS] << 21;                   /* Q28 */
-            /* the 3DS app: attack 0.003 + p^2 x 4 s, release 0.03 + p^2 x 6 s, decay its own seconds (0.02 a step) */
-            bk[bi].att_s = 132u + (uint32_t)(att_p * att_p) * 10937u / 1000u;
-            bk[bi].rel_s = 1323u + (uint32_t)(rel_p * rel_p) * 16406u / 1000u;
-            bk[bi].a_c = fs_rate(bk[bi].att_s); bk[bi].r_c = fs_rate(bk[bi].rel_s);
-            bk[bi].d_c = fs_rate(441u + (uint32_t)pp[P_DECAY] * 882u);
-            bk[bi].k_q16 = 131072 - pp[P_RESO] * 1001;                   /* 2 - 1.94 reso */
-            bk[bi].cut0 = (27 << 8) + 128 + pp[P_CUTOFF] * 206;         /* 40 Hz x 2^(8.5 cutoff), Q8 semitones */
-            bk[bi].env_amt = pp[P_ENVAMT] * 157;                        /* 6.5 octaves at full */
-            bk[bi].det_q16 = pitch_q16((int32_t)pp[P_DETUNE] * 1230 / 127);   /* up to 30 cents */
-            bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (HEX / CHORD / FM: theirs) */
-            bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
-            bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
-        }
-        int32_t pw;
-        pwm_ph += n * 26295u;                   /* 0.27 Hz (2^32 x 0.27 / 44100 a frame) */
-        pw = 32768 + ((fs_sin(pwm_ph) * 20972) >> 15);   /* 0.5 + 0.32 sin */
-        for (vi = 0; vi < FS_NV; vi++) {
+    const fs_bank_t *bk = fs_bk;
+    const int32_t bend = fs_vbend, pw = fs_vpw;
+    const uint32_t n = fs_vn;
+    uint32_t vi, b;
+        for (vi = lo; vi < hi; vi++) {
             fs_voice_t *v = &fs_v[vi];
             uint32_t base_inc;
             int32_t a_cv, r_cv, gain;
@@ -304,7 +275,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                 int32_t idx = 0;
                 uint8_t st = v->stage;
                 v->drift += (v->drift_t - v->drift) >> 9;
-                if ((fs_xr() & 255u) == 0u) v->drift_t = (int32_t)(fs_xr() % 213u) - 106;
+                if ((vxr(v) & 255u) == 0u) v->drift_t = (int32_t)(vxr(v) % 213u) - 106;
                 inc1 = (uint32_t)(((uint64_t)base_inc * pitch_q16(bend + v->slop + v->drift)) >> 16);
                 inc2 = (uint32_t)(((uint64_t)inc1 * det_q16) >> 16);
                 inc3 = inc1 >> 1;
@@ -379,6 +350,62 @@ static void fs_audio(int32_t *out, uint32_t n)
                 if (v->gate <= 0 && v->stage != 2u) { v->stage = 2; v->id = 0xFFFFu; }
             }
             if (v->stage == 2u && v->env < 80000) { v->active = 0; v->id = 0xFFFFu; }   /* (~0.0003) */
+        }
+}
+
+/* core 1's job: the second half of the voices */
+static void fs_voices_c1(uint32_t arg) { uint32_t i; (void)arg; for (i = 0; i < fs_vn; i++) syn1_l[i] = syn1_r[i] = 0; fs_voices(FS_NV / 2u, FS_NV, syn1_l, syn1_r); }
+
+/* ---- the render: one ISR block (n frames), added into out (Q15 L R) */
+static void fs_audio(int32_t *out, uint32_t n)
+{
+    static int32_t syn_l[256], syn_r[256], drm_l[256], drm_r[256];
+    uint32_t i, vi;
+    /* the events the main loop queued */
+    while (fs_ev_r != fs_ev_w) {
+        fs_ev_t e = fs_evq[fs_ev_r % FS_EVN];
+        fs_ev_r++;
+        if (e.type == EV_ON) fs_note_on(e.id, e.note);
+        else if (e.type == EV_OFF) fs_note_off(e.id);
+        else for (vi = 0; vi < FS_NV; vi++) if (fs_v[vi].active) { fs_v[vi].stage = 2; fs_v[vi].id = 0xFFFFu; }
+    }
+    if (n > 256u) n = 256u;
+    for (i = 0; i < n; i++) syn_l[i] = syn_r[i] = 0;
+    fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
+
+    {   /* ---- the voices: half on core 1 (when it runs), half here; then its half added in */
+        uint32_t bi;
+        int c1;
+        fs_vbend = bend_q12();
+        fs_vn = n;
+        for (bi = 0; bi < 4u; bi++) {
+            const volatile uint8_t *pp = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_g.snd[bi - 1u] : fs_p;   /* (not recorded yet: the keys') */
+            int32_t att_p = pp[P_ATTACK], rel_p = pp[P_RELEASE];
+            fs_bk[bi].wave = pp[P_WAVE] * 516;                          /* Q16 */
+            fs_bk[bi].sub = pp[P_SUB] * 516;
+            fs_bk[bi].sus = (int32_t)pp[P_SUS] << 21;                   /* Q28 */
+            /* the 3DS app: attack 0.003 + p^2 x 4 s, release 0.03 + p^2 x 6 s, decay its own seconds (0.02 a step) */
+            fs_bk[bi].att_s = 132u + (uint32_t)(att_p * att_p) * 10937u / 1000u;
+            fs_bk[bi].rel_s = 1323u + (uint32_t)(rel_p * rel_p) * 16406u / 1000u;
+            fs_bk[bi].a_c = fs_rate(fs_bk[bi].att_s); fs_bk[bi].r_c = fs_rate(fs_bk[bi].rel_s);
+            fs_bk[bi].d_c = fs_rate(441u + (uint32_t)pp[P_DECAY] * 882u);
+            fs_bk[bi].k_q16 = 131072 - pp[P_RESO] * 1001;                   /* 2 - 1.94 reso */
+            fs_bk[bi].cut0 = (27 << 8) + 128 + pp[P_CUTOFF] * 206;         /* 40 Hz x 2^(8.5 cutoff), Q8 semitones */
+            fs_bk[bi].env_amt = pp[P_ENVAMT] * 157;                        /* 6.5 octaves at full */
+            fs_bk[bi].det_q16 = pitch_q16((int32_t)pp[P_DETUNE] * 1230 / 127);   /* up to 30 cents */
+            fs_bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (HEX / CHORD / FM: theirs) */
+            fs_bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
+            fs_bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
+        }
+        pwm_ph += n * 26295u;                   /* 0.27 Hz (2^32 x 0.27 / 44100 a frame) */
+        fs_vpw = 32768 + ((fs_sin(pwm_ph) * 20972) >> 15);   /* 0.5 + 0.32 sin */
+        c1 = cpu1_run(fs_voices_c1, 0);
+        fs_voices(0, c1 ? FS_NV / 2u : FS_NV, syn_l, syn_r);
+        if (c1) {
+            if (cpu1_wait() != 0)                /* core 1 late or wrong: held from now on, its half done here */
+                fs_voices(FS_NV / 2u, FS_NV, syn_l, syn_r);
+            else
+                for (i = 0; i < n; i++) { syn_l[i] += syn1_l[i]; syn_r[i] += syn1_r[i]; }
         }
     }
 

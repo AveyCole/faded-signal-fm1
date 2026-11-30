@@ -46,6 +46,13 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 
 #ifdef DINGHY_HOST
 #include "../../tests/host.c"                  /* on a computer: a fake FM-1 (tests/host.c) */
+static uint8_t cpu1_ok;                         /* (one core on a computer: the render does all the voices) */
+#ifdef HOST_CPU1                                /* (-DHOST_CPU1: core 1's job run inline, its half through its own buffers) */
+static int cpu1_run(void (*fn)(uint32_t), uint32_t arg) { fn(arg); return 1; }
+#else
+static int cpu1_run(void (*fn)(uint32_t), uint32_t arg) { (void)fn; (void)arg; return 0; }
+#endif
+static int cpu1_wait(void) { return 0; }
 #else
 #include <stdint.h>
 #include "fm1_time.h"
@@ -469,6 +476,11 @@ static void cpu1_boot(void)
     }
     cpu1_ok = 1;
 }
+
+/* the render's side (fs_dsp.h): 1 = core 1 took the job; wait: 0 done, -1 it was late or wrong (held from now on: the
+ * caller does the job itself) */
+static int cpu1_run(void (*fn)(uint32_t), uint32_t arg) { return cpu1_ok ? fm1_cpu1_run(fn, arg) : 0; }
+static int cpu1_wait(void) { if (fm1_cpu1_wait() == 0) return 0; cpu1_ok = 0; return -1; }
 
 void fm1_cstart(void)
 {
