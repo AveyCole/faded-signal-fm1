@@ -234,8 +234,12 @@ async function writeKit(img) {
     if (sectors > reg.sect) throw new Error("the kit is bigger than the FM-1's kit area");
     const steps = sectors + (img ? Math.ceil(img.length / CHUNK) : 0); let done = 0;
     for (let s = 0; s < sectors; s++) {
-      const r = await dev.link.ask([2, ...addr(KIT_AT + s * 4096)]);
-      if (!r || r[8] !== 0) throw new Error("erasing failed at sector " + s + (r ? " (code " + r[8] + ")" : " (no answer)"));
+      let r = null;
+      for (let tries = 0; tries < 4 && !r; tries++) {           // (erasing a sector again is harmless)
+        if (tries) { dev.link.raw([0xF7]); await sleep(150 * tries); }
+        r = await dev.link.ask([2, ...addr(KIT_AT + s * 4096)], 3000);
+      }
+      if (!r || r[8] !== 0) throw new Error("erasing failed at sector " + s + (r ? " (code " + r[8] + ")" : " (no answer)") + ". Unplug and replug the FM-1, then send again");
       bar(++done / steps); log(`erasing ${s + 1} / ${sectors}`);
     }
     if (img) for (let o = 0; o < img.length; o += CHUNK) {
