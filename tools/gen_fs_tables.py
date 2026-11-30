@@ -72,6 +72,5 @@ table("FS_KIT_LP", "uint16_t", [onepole(hz) for hz in (5500, 8000, 3800, 2400, 4
 # the FX page (the 3DS app's fx.c): VINYL's tone, a one-pole at 2.5 .. 8.5 kHz
 table("FS_VINYL_LP", "uint16_t", [onepole(2500.0 + y / 127.0 * 6000.0) for y in range(128)], 16)
 
-
 open(sys.argv[1], "w", newline="\n").write("\n".join(out) + "\n")
 print("fs_tables:", len(g), "filter coefficients,", len(c), "clip points ->", sys.argv[1])

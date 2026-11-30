@@ -46,7 +46,7 @@ switch to another firmware. Installing firmware is at your own risk.
 
 See [docs/DINGHY.md](docs/DINGHY.md) for the toolchain; `python tools/build.py` makes `build/faded-signal.fwsc`.
 
-GPL-3.0. Built on Dinghy by zvenson. The DX engine (`firmware/src/fs_dx.h`) is a C port of the DX7 core of [MSFA](https://github.com/google/music-synthesizer-for-android), Copyright 2012 Google Inc., Apache License 2.0.
+GPL-3.0. Built on Dinghy by zvenson.
 
 ## Support
 <p align="center">
