@@ -79,7 +79,10 @@ const FM1 = (() => {
   // ---- MIDI ----
   let access = null;
   async function init() { access = await navigator.requestMIDIAccess({ sysex: true }); }
-  function open(inp, out) {
+  async function open(inp, out) {
+    // a port that just appeared (the loader after a replug) drops what is sent before it is open; never wait forever on it
+    const lim = p => Promise.race([p, sleep(2000).then(() => { throw new Error("open timeout"); })]);
+    await lim(inp.open()); await lim(out.open());
     const q = [], waiters = [];
     const on = e => { if (e.data[0] !== 0xF0) return; const w = waiters.shift(); w ? w(e.data) : q.push(e.data); };
     inp.addEventListener("midimessage", on);
@@ -107,7 +110,7 @@ const FM1 = (() => {
       if (!PORT_RE.test(inp.name) || inp.state === "disconnected") continue;
       const out = pairOut(inp); if (!out) continue;
       if (/ble|#/i.test(inp.name)) continue;   // bluetooth links, not the USB updater
-      const link = open(inp, out);
+      let link; try { link = await open(inp, out); } catch (_) { try { inp.close(); out.close(); } catch (e) {} continue; }
       await sleep(300);
       const id = await handshake(link);
       if (id && (!want || want(id))) return { link, id };
