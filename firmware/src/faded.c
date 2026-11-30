@@ -211,6 +211,8 @@ static struct {
 #define USER_VER 1u
 /* the engines (FM or not) of the keys' sound and the user's 8: blob 4, apart, so the saves above keep their sizes */
 #define ENG_MAGIC 0x4E455346u                   /* "FSEN" */
+/* pad: (v2.4) the keys' preset's name, hashed (16 bits), and how many factory presets there were: so a save finds its
+ * preset again after the list grows (it is kept by its place in the list). 0 0 0: an older save */
 static struct { uint32_t magic; uint8_t live, user[NUSER]; uint8_t pad[3]; } eng = {ENG_MAGIC, 0, {0}, {0}};
 static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
 static uint32_t nsounds(void) { return NPRESET + NUSER; }
@@ -262,6 +264,35 @@ static void step_preset(int32_t e)               /* PRESETS: the factory's, then
 {
     uint32_t i = next_preset(set.preset, e);
     load_preset(i);
+}
+static uint32_t name_hash(const char *s)          /* 1..65535 */
+{
+    uint32_t h = 2166136261u;
+    while (*s) h = (h ^ (uint8_t)*s++) * 16777619u;
+    h = (h ^ h >> 16) & 0xFFFFu;
+    return h ? h : 1u;
+}
+static void eng_stamp(void)                      /* (before each save of blob 4) */
+{
+    uint32_t h = is_user(set.preset) ? 0u : name_hash(PRESET[set.preset].name);
+    eng.pad[0] = (uint8_t)h; eng.pad[1] = (uint8_t)(h >> 8); eng.pad[2] = (uint8_t)NPRESET;
+}
+/* at power-on, after the loads: the saved preset found again if the factory list moved under it (by its name), else
+ * the one its place now holds is loaded, so the name shown and the sound agree */
+static void preset_refind(void)
+{
+    uint32_t h = eng.pad[0] | (uint32_t)eng.pad[1] << 8, on = eng.pad[2], i, l;
+    if (on && on != NPRESET) {                   /* the list's length changed: the user's slots moved with it */
+        if (set.preset >= on && set.preset < on + NUSER) set.preset = (uint8_t)(set.preset - on + NPRESET);
+        for (l = 0; l < G_NSYN; l++) {           /* (the lanes keep their sounds: only the name they show) */
+            uint32_t q = fs_g.preset[l];
+            if (q > on && q <= on + NUSER) fs_g.preset[l] = (uint8_t)(q - on + NPRESET);
+            else if (q) fs_g.preset[l] = 0;
+        }
+    }
+    if (is_user(set.preset) || (h && name_hash(PRESET[set.preset].name) == h)) return;
+    if (h) for (i = 0; i < NPRESET; i++) if (name_hash(PRESET[i].name) == h) { set.preset = (uint8_t)i; return; }
+    load_preset(set.preset);
 }
 static void set_check(void)
 {
@@ -316,9 +347,10 @@ static void set_load(void)
     }
     if (!(fs_g.snd_ok >> 2 & 1u)) {              /* the FM lane, never given a sound: EINSTOF PIANO */
         uint32_t i;
-        for (i = 0; i < NPRESET; i++) if (PRESET[i].name[0] == 'E' && PRESET[i].name[1] == 'I') { lane_sound(2, i); break; }
+        for (i = 0; i < NPRESET; i++) if (PRESET[i].name[3] == 'E' && PRESET[i].name[4] == 'I') { lane_sound(2, i); break; }   /* (FM EI...) */
     }
-    { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }                               /* the p-locks: blob 2 */
+    { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }
+    preset_refind();                               /* the p-locks: blob 2 */
 }
 static void set_apply(void)                      /* the settings into the sound */
 {
@@ -1221,9 +1253,9 @@ static void app_main(void)
 
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
-            if (dirty) { set_check(); settings_save(&set, sizeof set); blob_save(4, &eng, sizeof eng); dirty = 0; }
+            if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); blob_save(4, &eng, sizeof eng); dirty = 0; }
             if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); blob_save(3, &fs_lane, sizeof fs_lane); gdirty = 0; }
-            if (udirty) { blob_save(1, &user, sizeof user); blob_save(4, &eng, sizeof eng); udirty = 0; }
+            if (udirty) { blob_save(1, &user, sizeof user); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; }
         }
     }
 }
