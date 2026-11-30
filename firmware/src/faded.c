@@ -135,6 +135,40 @@ static const preset_t PRESET[] = {
     {"FM DREAM PAD",  {37, 70, 105, 10, 50, 90, 100, 70, 50, 110, 20, 110, 120, 90}, 78, 1},
     {"FM METAL PLUCK",   {123, 25, 120, 5, 95, 0, 40, 30, 50, 60, 0, 50, 0, 30}, 92, 1},
     {"FM HARP",       {37, 35, 115, 0, 55, 0, 80, 40, 30, 80, 0, 70, 0, 70}, 84, 1},
+    /* the DX engine (six operators, MSFA's DX7 core): Legowelt's magic DX7 cart as it is (fs_dx7.h), WAVE the patch; dry */
+    /*                    patch det cut reso amt att rel wob age spc sub chor sus dec */
+    {"DX TOOROPULSE", {2, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX OVERCAST P", {6, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX DELICHO", {10, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX INNSMOUTH", {14, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX PWMFUZZY", {18, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SHARPIEBLO", {22, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX ROBOTICSEQ", {26, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SPLITSTRAN", {30, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX HAGEDISK", {34, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX HEIMWAVE", {38, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX RAINYHILLS", {42, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SYNTHOTAPE", {46, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX WAVESPLY", {50, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX POLDERMOOD", {54, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX FELINESAW", {58, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX EINSTOFPIA", {62, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX AGUIRIO", {66, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX LOWCARPOPA", {70, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX FERNLAND", {74, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX PINKCOOKIE", {78, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX OBIESPLASH", {82, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SIDPWM", {86, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX GARUDAYDRE", {90, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX VILLAGEORG", {94, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SPACEPROPH", {98, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX LITEHOUZE", {102, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX NOSTROSPLI", {106, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX VELOBLEEPB", {110, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX DIMPACIFIC", {114, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SEQUENCEME", {118, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX VECTORFRON", {122, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    {"DX SWISSYNTH", {126, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
 };
 #define NPRESET (sizeof PRESET / sizeof PRESET[0])
 typedef struct { const char *name; uint8_t iv[7], n; } scale_t;
@@ -466,10 +500,15 @@ static void draw_page(uint32_t pg)
                 v = pct * 127u / 100u;
             }
         } else if (PAGE_P[pg][c] == -2) {        /* the engine */
+            static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX"};
             name = "ENGINE";
-            put(s, eng.live ? "FM" : "ANALOG");
-            v = eng.live ? 127u : 0u;
-        } else if (PAGE_P[pg][c] == P_WAVE && eng.live) {   /* FM: WAVE is the modulator's ratio */
+            put(s, EN[eng.live % FS_NENG]);
+            v = eng.live * 127u / (FS_NENG - 1u);
+        } else if (PAGE_P[pg][c] == P_WAVE && eng.live == 2u) {   /* DX: WAVE is the patch */
+            name = "PATCH";
+            v = set.p[P_WAVE];
+            put_u(s, v * FS_DX_N / 128u + 1u);
+        } else if (PAGE_P[pg][c] == P_WAVE && eng.live == 1u) {   /* FM: WAVE is the modulator's ratio */
             name = "RATIO";
             v = set.p[P_WAVE];
             put(s, FS_FM_RATIO_NAME[v * 12u / 128u]);
@@ -1059,7 +1098,12 @@ static void app_main(void)
                 else if (k == 1u) set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200);
                 else if (k == 2u) set.ch = (uint8_t)clampi((int32_t)set.ch + e, 0, 16);
             } else if (PAGE_P[page][k] == -2) { /* ENGINE: ANALOG / FM */
-                eng.live = e > 0 ? 1u : 0u;
+                eng.live = (uint8_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1);
+            } else if (PAGE_P[page][k] == P_WAVE && eng.live == 2u) {   /* DX: the next patch (its name for a moment) */
+                uint32_t pi = set.p[P_WAVE] * FS_DX_N / 128u;
+                pi = (uint32_t)clampi((int32_t)pi + (e > 0 ? 1 : -1), 0, FS_DX_N - 1);
+                set.p[P_WAVE] = (uint8_t)(pi * 128u / FS_DX_N + 2u);
+                say("DX ", FS_DX_NAME[pi]);
             } else if (PAGE_P[page][k] >= 0) {
                 uint8_t *p = &set.p[PAGE_P[page][k]];
                 *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
