@@ -1,0 +1,8 @@
+{
+  "what": "A hazy, tape-worn synth inspired by Boards of Canada: 8 voices, 16 sounds plus 8 user slots, a 6-track groovebox with up to 64 steps and 6 drum kits, a mixer with swing, an arpeggiator and 12 drop-in FX held from the keys. Ported from the New 3DS app.",
+  "author": "A.V. (AveyCole)",
+  "kinds": ["synth", "groove"],
+  "image": "assets/card.png",
+  "color": "#D9935A",
+  "sounds": "none"
+}

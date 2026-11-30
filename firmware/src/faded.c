@@ -548,6 +548,26 @@ static void save_user(void)
     }
 }
 
+/* the boot intro: the 3DS app's banner, 2.5 s or until a key */
+#include "fs_banner.h"
+static void splash(void)
+{
+    uint32_t i, h, t0, n = FS_BANNER_W * (FS_BANNER_H / 2u);
+    lcd_fill(0, 0, 240, 60, FS_BANNER_TOP);
+    lcd_fill(0, 180, 240, 60, FS_BANNER_BOT);
+    for (h = 0; h < 2u; h++) {                   /* in halves: the canvas holds fewer rows than the banner */
+        cv_begin(FS_BANNER_W, FS_BANNER_H / 2u, 0);
+        for (i = 0; i < n; i++) cv_px[i] = FS_BANNER[h * n + i];
+        cv_blit(0, 60u + h * (FS_BANNER_H / 2u));
+    }
+    t0 = fm1_ms;
+    while (fm1_ms - t0 < 2500u) {
+        platform_poll();
+        if (fm1_in.notes) break;
+    }
+    while (fm1_in.notes) platform_poll();        /* the key that skipped it plays nothing */
+}
+
 static void app_main(void)
 {
     uint32_t prev = 0, k, t_change = 0, dirty = 0, page = PG_TONE, scope_t = 0;
@@ -555,6 +575,7 @@ static void app_main(void)
     uint32_t page_back = PG_TONE, page_was = PG_TONE, gdirty = 0, udirty = 0, gp_drawn = 0;
     set_load();
     set_apply();
+    splash();
     draw_head();
 
     for (;;) {

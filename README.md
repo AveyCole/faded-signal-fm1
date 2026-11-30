@@ -1,5 +1,7 @@
 # Faded Signal FM-1
 
+[Support on Ko-fi](https://ko-fi.com/aveycole) | [Buy Me a Coffee](https://buymeacoffee.com/aveycole)
+
 A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
 [Faded Signal](https://github.com/AveyCole/faded-signal) (New 3DS) built on
 [Dinghy](https://github.com/zvenson/dinghy). Integer DSP throughout (the FM-1 has no FPU).
@@ -43,3 +45,12 @@ switch to another firmware. Installing firmware is at your own risk.
 See [docs/DINGHY.md](docs/DINGHY.md) for the toolchain; `python tools/build.py` makes `build/faded-signal.fwsc`.
 
 GPL-3.0. Built on Dinghy by zvenson.
+
+## Support
+<p align="center">
+  <img src="assets/cheddar-butt.jpg" width="260" alt="Gray and white cat yawning among dry oak leaves"><br>
+  <em>Cheddar Butt</em>
+</p>
+<p align="center">
+  <a href="https://ko-fi.com/aveycole">Support on Ko-fi</a> | <a href="https://buymeacoffee.com/aveycole">Buy Me a Coffee</a>
+</p>
