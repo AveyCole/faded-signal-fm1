@@ -461,7 +461,7 @@ static void draw_page(uint32_t pg)
 #ifdef DINGHY_HOST
                 put(s, "--");
 #else
-                put(put_u(s, pct), "%");
+                put(put(put_u(s, pct), "%"), cpu1_ok ? " 2C" : " 1C");   /* (the second core: running or not) */
 #endif
                 v = pct * 127u / 100u;
             }

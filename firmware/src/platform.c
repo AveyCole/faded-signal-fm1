@@ -52,6 +52,7 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 #include "fm1_sys.h"
 #include "fm1_irq.h"
 #include "fm1_guard.h"
+#include "fm1_cpu1.h"                           /* the second core (X0X / SLOOP / Melodee) */
 #if BOARD_SMK37
 #include "smk_input.h"                          /* keys with velocity, buttons, 8 encoders, LEDs, pads, faders, wheels */
 static void fm1_led_key_glow(uint32_t id, int on) { (void)id; (void)on; }   /* (no key LEDs: the pads glow) */
@@ -441,11 +442,40 @@ static void fm1_fault(const fm1_crash_t *c)
     fm1_reboot();
 }
 
+/* ---- the second core: started at power-on and proved with a self-test job (SLOOP's cpu1.c, Andre Rezemini,
+ * GPL-3.0). No work is handed to it yet: GLOBAL shows "2C" when it runs, "1C" when it did not start or failed */
+static uint8_t cpu1_ok;
+static volatile uint32_t cpu1_test_out;
+static uint32_t cpu1_lcg(uint32_t x)
+{
+    uint32_t i;
+    for (i = 0; i < 64u; i++)
+        x = x * 1664525u + 1013904223u;
+    return x;
+}
+static void cpu1_selftest(uint32_t arg) { cpu1_test_out = cpu1_lcg(arg); }
+static void cpu1_boot(void)
+{
+    fm1_guard_pc_open();
+    if (fm1_cpu1_start() != 0) {
+        fm1_guard_enable(FM1_GUARD_PC);
+        return;
+    }
+    fm1_guard_enable(FM1_GUARD_PC);
+    cpu1_test_out = 0;
+    if (!fm1_cpu1_run(cpu1_selftest, 20261130u) || fm1_cpu1_wait() != 0 || cpu1_test_out != cpu1_lcg(20261130u)) {
+        fm1_cpu1_hold();
+        return;
+    }
+    cpu1_ok = 1;
+}
+
 void fm1_cstart(void)
 {
     extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
-    extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
+    extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[], _c1_start[], _c1_end[], _c1_load[];
     uint32_t *s, *d, p3, boot_mode;
+    fm1_cpu1_halt();                            /* a second core left running by a reset: held before the RAM is cleared */
     fm1_time_init();
     fm1_reset_reason();
     p3 = fm1_boot.p3_rst;
@@ -460,6 +490,7 @@ void fm1_cstart(void)
     for (d = _pool_start; d < _pool_end; d++) *d = 0;
     for (s = _data_load, d = _data_start; d < _data_end; s++, d++) *d = *s;
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++) *d = *s;
+    for (s = _c1_load, d = _c1_start; d < _c1_end; s++, d++) *d = *s;
     fm1_mailbox_clear();
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
     fm1_boot.p3_rst = (uint8_t)p3;
@@ -480,6 +511,7 @@ void fm1_cstart(void)
     smk_trim_read();                            /* (after fm1_input_init: it sets the defaults first) */
     smk_owner_check();
 #endif
+    cpu1_boot();                                /* (before the audio and the timers, as SLOOP) */
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);   /* (abuf is zero: .bss) */
     usb_start();
 #if FELUCCA_UART
