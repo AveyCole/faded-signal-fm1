@@ -1348,6 +1348,7 @@ static void app_main(void)
             continue;
         }
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
+        if (page != page_drawn && page_drawn != NPAGE) lcd_fill(0, 82, 240, 158, C_BG);   /* another page: what the last one left goes first */
         {
             uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | (uint32_t)(page == PG_SONG) << 31 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
