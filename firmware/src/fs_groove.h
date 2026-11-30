@@ -72,7 +72,8 @@ static void g_cha_ab(uint32_t c, uint32_t *a, uint32_t *b)   /* c 100..: its A a
     while (i >= *b) { i -= *b; (*b)++; }
     *a = i + 1u;
 }
-static struct { uint32_t magic; int8_t nud[G_NT][G_NS]; uint8_t cha[G_NT][G_NS], vel[G_NT][G_NS], rat[G_NT][G_NS]; } fs_stx;
+static struct { uint32_t magic; int8_t nud[G_NT][G_NS]; uint8_t cha[G_NT][G_NS], vel[G_NT][G_NS], rat[G_NT][G_NS];
+                uint8_t lcha[G_NT], pad; } fs_stx;   /* lcha: the lane's CHANCE (a step's own, when set, wins) */
 static void fs_stx_clear(void)
 {
     uint8_t *b = (uint8_t *)&fs_stx; uint32_t i;
@@ -88,6 +89,7 @@ static void fs_stx_check(void)
         if (fs_stx.vel[t][s] > 127u) fs_stx.vel[t][s] = 0;
         if (fs_stx.rat[t][s] > 4u) fs_stx.rat[t][s] = 0;
     }
+    for (t = 0; t < G_NT; t++) if (fs_stx.lcha[t] >= G_NCHA) fs_stx.lcha[t] = 0;
 }
 #define fs_lk fs_lkf.lk
 static uint32_t g_locked(uint32_t t, uint32_t s)
@@ -450,7 +452,7 @@ static void g_push(uint32_t t, uint32_t st, int32_t w, uint32_t r)
 }
 static int g_chance(uint32_t t, uint32_t st, uint32_t loop)
 {
-    uint32_t c = fs_stx.cha[t][st], a, b;
+    uint32_t c = fs_stx.cha[t][st] ? fs_stx.cha[t][st] : fs_stx.lcha[t], a, b;   /* the step's, else the lane's */
     if (!c) return 1;
     if (c < 100u) return fs_xr() % 100u < c;
     g_cha_ab(c, &a, &b);

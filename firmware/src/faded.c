@@ -639,8 +639,8 @@ static void rec_off(uint32_t note)
 
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM"};
-static const char *const G_PNAME[4][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"SPEED", "", "", ""},
-                                          {"CHANCE", "VELO", "NUDGE", "RATCH"}};
+static const char *const G_PNAME[4][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
+                                          {"SPEED", "", "", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
@@ -702,16 +702,17 @@ static void draw_gparams(void)
         } else if (g_bank == 0u) {
             v = fs_g.prm[g_track][c];
             if (c == 0u && g_track >= M_HEX) note_name(s, v); else put_u(s, v);
-        } else if (g_bank == 3u) {               /* the held step's CHANCE VELO NUDGE RATCH */
-            if (g_held < 0) { put(s, "-"); v = 0; }
+        } else if (g_bank == 2u) {               /* the held step's CHANCE VELO NUDGE RATCH */
+            if (g_held < 0 && c) { put(s, "-"); v = 0; }
             else {
-                uint32_t hs = (uint32_t)g_held, x;
-                if (c == 0u) { x = fs_stx.cha[g_track][hs]; if (!x) put(s, "100%"); else if (x < 100u) put(put_u(s, x), "%"); else { uint32_t a, b; g_cha_ab(x, &a, &b); put_u(put(put_u(s, a), ":"), b); } v = (x == 0u ? 0u : x < 100u ? 100u - x : x) * 127u / (G_NCHA - 1u); }
+                uint32_t hs = g_held < 0 ? 0u : (uint32_t)g_held, x;
+                if (c == 0u) { x = g_held < 0 || !fs_stx.cha[g_track][hs] ? fs_stx.lcha[g_track] : fs_stx.cha[g_track][hs];
+                    if (g_held >= 0 && fs_stx.cha[g_track][hs]) { cv_text((int32_t)c * 60 + (60 - text_w(&FONT_S, name)) / 2, 6, &FONT_S, name, C_ACC); name = ""; } if (!x) put(s, "100%"); else if (x < 100u) put(put_u(s, x), "%"); else { uint32_t a, b; g_cha_ab(x, &a, &b); put_u(put(put_u(s, a), ":"), b); } v = (x == 0u ? 0u : x < 100u ? 100u - x : x) * 127u / (G_NCHA - 1u); }
                 else if (c == 1u) { x = fs_stx.vel[g_track][hs]; if (x) put_u(s, x); else put(s, "FULL"); v = x ? x : 127u; }
                 else if (c == 2u) { int32_t nd = fs_stx.nud[g_track][hs]; if (nd < 0) { s[0] = '-'; put_u(s + 1, (uint32_t)-nd); } else if (nd) { s[0] = '+'; put_u(s + 1, (uint32_t)nd); } else put(s, "0"); v = (uint32_t)(nd + 11) * 127u / 22u; }
                 else { x = fs_stx.rat[g_track][hs]; put_u(s, x < 2u ? 1u : x); v = (x < 2u ? 1u : x) * 127u / 4u; }
             }
-        } else if (g_bank == 2u) {               /* the lane's speed */
+        } else if (g_bank == 3u) {               /* the lane's speed */
             if (c) continue;
             put(s, G_SPD_NAME[fs_lane.spd[g_track]]); v = (G_NSPD - 1u - fs_lane.spd[g_track]) * 127u / (G_NSPD - 1u);
         } else if (c < 2u && g_held >= 0) {     /* the held step's VOL / PAN */
@@ -1257,19 +1258,24 @@ static void app_main(void)
                 } else if (g_bank == 0u) {
                     uint8_t *p = &fs_g.prm[g_track][k];
                     *p = (uint8_t)clampi((int32_t)*p + (k == 0u && g_track >= M_HEX ? e : e * 2), 0, 127);
-                } else if (g_bank == 3u) {       /* the held step's CHANCE VELO NUDGE RATCH */
+                } else if (g_bank == 2u) {       /* the held step's CHANCE VELO NUDGE RATCH */
                     uint32_t s;
+                    if (k == 0u) {             /* CHANCE (the knob: 100 %, 99 .. 1 %, then 1:2 .. 8:8): the held step's, else the lane's */
+                        uint8_t *cp = g_held < 0 ? &fs_stx.lcha[g_track] : &fs_stx.cha[g_track][g_held];
+                        int32_t c = *cp || g_held < 0 ? *cp : fs_stx.lcha[g_track], pos = c == 0 ? 0 : c < 100 ? 100 - c : c;   /* (a step's first turn: from the lane's) */
+                        pos = clampi(pos + e, 0, (int32_t)G_NCHA - 1);
+                        *cp = (uint8_t)(pos == 0 ? 0 : pos < 100 ? 100 - pos : pos);
+                        if (g_held >= 0) g_turned = 1;
+                        g_dirty = 1;
+                        continue;
+                    }
                     if (g_held < 0) { say("HOLD A STEP", ""); continue; }
                     s = (uint32_t)g_held; g_turned = 1;
-                    if (k == 0u) {             /* (the knob: 100 %, 99 .. 1 %, then 1:2 .. 8:8) */
-                        int32_t c = fs_stx.cha[g_track][s], pos = c == 0 ? 0 : c < 100 ? 100 - c : c;
-                        pos = clampi(pos + e, 0, (int32_t)G_NCHA - 1);
-                        fs_stx.cha[g_track][s] = (uint8_t)(pos == 0 ? 0 : pos < 100 ? 100 - pos : pos);
-                    }
+                    if (0) {}
                     else if (k == 1u) { int32_t x = fs_stx.vel[g_track][s] ? fs_stx.vel[g_track][s] : 127; x = clampi(x + e * 4, 1, 127); fs_stx.vel[g_track][s] = (uint8_t)(x == 127 ? 0 : x); }
                     else if (k == 2u) fs_stx.nud[g_track][s] = (int8_t)clampi((int32_t)fs_stx.nud[g_track][s] + e, -11, 11);
                     else { int32_t x = fs_stx.rat[g_track][s] < 2u ? 1 : fs_stx.rat[g_track][s]; fs_stx.rat[g_track][s] = (uint8_t)clampi(x + e, 1, 4); }
-                } else if (g_bank == 2u) {       /* the lane's speed */
+                } else if (g_bank == 3u) {       /* the lane's speed */
                     if (k == 0u) fs_lane.spd[g_track] = (uint8_t)clampi((int32_t)fs_lane.spd[g_track] - e, 0, G_NSPD - 1);
                 } else if (k < 2u && g_held >= 0) {   /* the held step's VOL / PAN locks */
                     uint8_t p[G_NPARAM];
@@ -1357,12 +1363,13 @@ static void app_main(void)
         if (info != info_drawn) { info_drawn = info; draw_info(); }
         if (page == PG_GROOVE) {                 /* the grid (and the playhead), the track's four */
             const uint8_t *gb = (const uint8_t *)&fs_g;
-            uint32_t gp = g_track | g_bank << 3 | (uint32_t)(g_held + 1) << 4 | g_view << 11, gg;
+            uint32_t gp = g_track | g_bank << 3 | (uint32_t)(g_held + 1) << 5 | g_view << 12, gg;   /* (fields apart: bank 2 and step 1 once read the same) */
             for (k = 0; k < sizeof fs_g; k++) gp = gp * 31u + gb[k];
             gb = &fs_lk[0][0][0];
             for (k = 0; k < sizeof fs_lk; k++) gp = gp * 31u + gb[k];
             for (k = 0; k < G_NT; k++) gp = gp * 31u + fs_lane.spd[k];
-            for (k = 0; k < G_NS; k++) gp = gp * 31u + (uint8_t)fs_stx.nud[g_track][k] + fs_stx.cha[g_track][k] * 37u + fs_stx.vel[g_track][k] * 1031u + fs_stx.rat[g_track][k] * 65537u;   /* (the step settings: the track's) */
+            for (k = 0; k < G_NS; k++) gp = gp * 31u + (uint8_t)fs_stx.nud[g_track][k] + fs_stx.cha[g_track][k] * 37u + fs_stx.vel[g_track][k] * 1031u + fs_stx.rat[g_track][k] * 65537u;
+            gp = gp * 31u + fs_stx.lcha[g_track];   /* (the step settings: the track's) */
             gp = gp * 31u + set.bpm;
             gg = gp * 31u + (uint32_t)(fs_gstep + 1);
             for (k = 0; k < G_NT; k++) gg = gg * 31u + (uint32_t)(fs_tstep[k] + 1) + fs_lane.spd[k] * 977u;

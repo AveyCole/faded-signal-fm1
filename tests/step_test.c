@@ -54,6 +54,14 @@ int main(void)
       printf("2:3 over 9 loops: %u hits at", (unsigned)g_fire_n); for (i = 0; i < g_fire_n; i++) printf(" %u", (unsigned)(g_fire_at[i] / (uint32_t)(S * 16))); printf("\n");
       if (g_fire_n != 3u || g_fire_at[0] / (uint32_t)(S * 16) != 1u) { puts("FAIL 2:3"); fail = 1; }
       g_cha_ab(G_NCHA - 1u, &a, &b); printf("last condition %u:%u\n", (unsigned)a, (unsigned)b); if (a != 8u || b != 8u) { puts("FAIL table"); fail = 1; } }
+    /* 8 the lane's 1:2 on steps 0 and 8; step 8 its own 100 %-off? no: its own 4:4 -> over 4 loops step 0 twice, step 8 once */
+    { uint32_t a, b, c, c44 = 0, c12 = 0, n0 = 0, n8 = 0;
+      for (c = 100u; c < G_NCHA; c++) { g_cha_ab(c, &a, &b); if (a == 1u && b == 2u) c12 = c; if (a == 4u && b == 4u) c44 = c; }
+      reset(); fs_g.steps[M_KICK][0] = 1u | 1u << 8; fs_stx.lcha[M_KICK] = (uint8_t)c12; fs_stx.cha[M_KICK][8] = (uint8_t)c44;
+      fs_play = 1; run(S * 16 * 4 - 300);
+      for (i = 0; i < g_fire_n; i++) { if ((g_fire_at[i] % (uint32_t)(S * 16)) < (uint32_t)S) n0++; else n8++; }
+      printf("lane 1:2, step 8 own 4:4, 4 loops: step 0 %u, step 8 %u\n", (unsigned)n0, (unsigned)n8);
+      if (n0 != 2u || n8 != 1u) { puts("FAIL lane chance"); fail = 1; } }
     puts(fail ? "FAILED" : "all step tests pass");
     return (int)fail;
 }
