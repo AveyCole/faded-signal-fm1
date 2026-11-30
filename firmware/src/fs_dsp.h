@@ -332,7 +332,13 @@ static void fs_audio(int32_t *out, uint32_t n)
                     de15 = ((env >> 13) - e15) / mm;
                 }
                 gle = mul16(gain, v->gl); gre = mul16(gain, v->gr);   /* x 0.2 (x a groove note's level) and the pan */
-                if (dx) fs_dx_block(vi, bk[v->bank].dxi, v->note, st == 2u, bend, bk[v->bank].fmamt, dx_out);   /* DX: MSFA's note */
+                if (dx) {                               /* DX: MSFA's note, its own envelopes only (no filter, no ours): */
+                    int32_t pk = 0;                     /* the voice ends when it's let go and its sound has faded */
+                    fs_dx_block(vi, bk[v->bank].dxi, v->note, st == 2u, bend, bk[v->bank].fmamt, dx_out);
+                    for (j = 0; j < m; j++) { int32_t a = dx_out[j] < 0 ? -dx_out[j] : dx_out[j]; if (a > pk) pk = a; }
+                    env = st == 2u && (pk >> 10) < 40 ? 0 : 1 << 28;   /* (~ -64 dB) */
+                    e15 = 32767; de15 = 0;
+                }
                 if (fm) {                               /* FM: the modulators' steps, the index (a quarter, then the envelope) */
                     inc4 = (uint32_t)(((uint64_t)inc1 * (uint32_t)ratio) >> 16);
                     inc5 = (uint32_t)(((uint64_t)inc2 * (uint32_t)ratio) >> 16);
@@ -341,7 +347,7 @@ static void fs_audio(int32_t *out, uint32_t n)
 #define BLEP(t, dt) ((t) < (dt) || (t) > ONE - (dt) ? fs_blep(t, dt) : 0)   /* (only near an edge) */
                 for (j = 0; j < m; j++) {
                     int32_t t1, t2, s1, s2, q, o, x, v1, v2, v3, y;
-                    if (dx) { x = dx_out[j] >> 10; goto filt; }   /* DX: its block (MSFA's Q24, to ours: x 4 of its int16) */
+                    if (dx) { y = dx_out[j] >> 10; goto mix; }   /* DX: its block as it is (MSFA's Q24, to ours: x 4 of its int16) */
                     if (fm) {                           /* two FM pairs, a sine sub */
                         uint32_t m1 = (uint32_t)mul16(fs_sin(p4) << 1, idx) << 16, m2 = (uint32_t)mul16(fs_sin(p5) << 1, idx) << 16;
                         o = (fs_sin(p1 + m1) + fs_sin(p2 + m2));          /* (Q15 + Q15: Q16 / 2 x 2) */
@@ -373,6 +379,7 @@ static void fs_audio(int32_t *out, uint32_t n)
                     ic2 = v2 + v2 - ic2;
                     y = (int32_t)(((int64_t)v2 * e15) >> 15);   /* x the envelope (Q15) */
                     e15 += de15;
+                mix:
                     syn_l[b + j] += mul16(y, gle);
                     syn_r[b + j] += mul16(y, gre);
                     p1 += inc1; p2 += inc2; p3 += inc3;
