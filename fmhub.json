@@ -4,5 +4,6 @@
   "kinds": ["synth", "groove"],
   "image": "assets/card.png",
   "color": "#D9935A",
-  "sounds": "none"
+  "sounds": "none",
+  "verify": "hub-66cb6988"
 }
