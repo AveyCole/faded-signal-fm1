@@ -113,17 +113,8 @@ static struct {
     uint32_t fill_lo, fill_hi;                   /* range of fill_min since the stream started */
     uint32_t rate_sets;                          /* SET_CUR sampling frequency requests */
 } uac;
-#if FELUCCA_UAC_48K
-#include "uac_fir.h"
-/* the resampler's input history: the last 16 frames, written twice so a window of UAC_FIR_N never wraps */
-#define RS_H 16u
-_Static_assert(RS_H >= UAC_FIR_N && (RS_H & (RS_H - 1u)) == 0, "the history holds a window");
-static struct {
-    int16_t l[2u * RS_H], r[2u * RS_H];   /* r right after l (the FIR loop reads both from one pointer) */
-    uint32_t w;                  /* input frames written */
-    uint32_t ph;                 /* the next output's phase, 0..159 */
-} rs;
-#endif
+#include "uac_asrc_core.h"       /* (Faded Signal 3.1) the resampler, at either rate, steered by the fill */
+#define UA_SLACK 24u             /* beyond the band by this much: a packet a frame longer / shorter (a start only) */
 #endif
 
 static struct {
@@ -983,13 +974,9 @@ static __attribute__((noinline)) void uac_render_start(void)   /* audio ISR, bef
         uac.go = 0;
 #if FELUCCA_UAC_48K
         uac.ring48 = uac.r48;
-        if (uac.ring48) {                               /* the resampler starts from silence */
-            prime = UA_PRIME48;
-            for (i = 0; i < 2u * RS_H; i++)
-                rs.l[i] = rs.r[i] = 0;
-            rs.w = rs.ph = 0;
-        }
+        if (uac.ring48) prime = UA_PRIME48;
 #endif
+        as_reset(uac.ring48 ? 48000u : UAC_RATE);       /* the resampler starts from silence */
         for (i = 0; i < prime; i++)
             ua_ring[(r + i) & (UA_N - 1u)] = 0;
         RING_PUBLISH();
@@ -1005,6 +992,10 @@ static __attribute__((noinline)) void uac_render_start(void)   /* audio ISR, bef
         uac.fill_lo = fill;
     if (fill > uac.fill_hi)
         uac.fill_hi = fill;
+#if FELUCCA_UAC_48K
+    if (uac.ring48) as_steer(fill, (UA_LO48 + UA_HI48) / 2u); else
+#endif
+    as_steer(fill, (UA_LO + UA_HI) / 2u);
 }
 
 static inline int32_t uac_s16(int32_t v)
@@ -1012,68 +1003,12 @@ static inline int32_t uac_s16(int32_t v)
     return v > 32767 ? 32767 : v < -32768 ? -32768 : v;
 }
 
-#if FELUCCA_UAC_48K
-/* 44.1 -> 48 kHz (x 160 / 147), one block: each input frame enters the history, then the 1 or 2 output
- * frames whose newest input it is: phase ph, the window of UAC_FIR_N frames ending at it, the taps of phase
- * ph (or of 159 - ph backwards: the prototype is symmetric), Q15 into 32-bit sums (the taps' absolute sum
- * stays under 2.0: no overflow) */
-static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
-{
-    uint32_t w = ua_w, i, j, k = 0, h = rs.w, ph = rs.ph;
-    if (UA_N - (w - ua_r) < n + n / 8u + 2u) {         /* nobody reads: drop the block (<= n * 160 / 147 + 1) */
-        uac.overruns++;
-        return;
-    }
-    for (i = 0; i < n; i++) {
-        uint32_t s = h & (RS_H - 1u);
-        int16_t l = (int16_t)uac_s16(out[2u * i]), r = (int16_t)uac_s16(out[2u * i + 1u]);
-        rs.l[s] = rs.l[s + RS_H] = l;
-        rs.r[s] = rs.r[s + RS_H] = r;
-        h++;
-        s = (h - UAC_FIR_N) & (RS_H - 1u);              /* the window: oldest .. this frame */
-        do {
-            const int16_t *x = &rs.l[s];                /* R: x[2 * RS_H] */
-            int32_t al = 1 << (UAC_FIR_Q - 1), ar = 1 << (UAC_FIR_Q - 1);
-            if (ph < UAC_FIR_L / 2u) {
-                const int16_t *c = UAC_FIR[ph];
-                for (j = UAC_FIR_N; j; j--, x++) {
-                    int32_t t = *c++;
-                    al += t * x[0];
-                    ar += t * x[2u * RS_H];
-                }
-            } else {
-                const int16_t *c = &UAC_FIR[UAC_FIR_L - 1u - ph][UAC_FIR_N - 1u];
-                for (j = UAC_FIR_N; j; j--, x++) {
-                    int32_t t = *c--;
-                    al += t * x[0];
-                    ar += t * x[2u * RS_H];
-                }
-            }
-            ua_ring[(w + k++) & (UA_N - 1u)] = (uint32_t)(uint16_t)uac_s16(al >> UAC_FIR_Q) |
-                                               (uint32_t)(uint16_t)uac_s16(ar >> UAC_FIR_Q) << 16;
-            ph += UAC_FIR_M;
-        } while (ph < UAC_FIR_L);
-        ph -= UAC_FIR_L;
-    }
-    rs.w = h;
-    rs.ph = ph;
-    RING_PUBLISH();
-    ua_w = w + k;
-}
-#endif
-
-static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   /* audio ISR: one block (Q15) */
+static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   /* audio ISR: one block (Q15, before MASTER) */
 {
     uint32_t w = ua_w, i;
     if (!uac.feed)
         return;
-#if FELUCCA_UAC_48K
-    if (uac.ring48) {
-        uac_tap48(out, n);
-        return;
-    }
-#endif
-    if (UA_N - (w - ua_r) < n) {                        /* nobody reads: drop the block */
+    if (UA_N - (w - ua_r) < n + n / 8u + 2u) {         /* nobody reads: drop the block (<= n x 48 / 44.1 + 1) */
         uac.overruns++;
         return;
     }
@@ -1088,13 +1023,19 @@ static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   
         }
         (void)out;
     }
-#else
-    for (i = 0; i < n; i++)
-        ua_ring[(w + i) & (UA_N - 1u)] = (uint32_t)(uint16_t)uac_s16(out[2u * i]) |
-                                         (uint32_t)(uint16_t)uac_s16(out[2u * i + 1u]) << 16;
-#endif
     RING_PUBLISH();
     ua_w = w + n;
+#else
+    {   /* (3.1) through the resampler, at whichever rate the host reads */
+        uint32_t k = 0, o[3];
+        for (i = 0; i < n; i++) {
+            uint32_t m = as_push(as_in(out[2u * i]), as_in(out[2u * i + 1u]), o), j;
+            for (j = 0; j < m; j++) ua_ring[(w + k++) & (UA_N - 1u)] = o[j];
+        }
+        RING_PUBLISH();
+        ua_w = w + k;
+    }
+#endif
 }
 
 /* the next packet into d: 44 / 45 frames (+-1 to hold the ring's fill), from the ring or, until it is
@@ -1121,10 +1062,10 @@ static uint32_t uac_packet(uint32_t *d)
             d[i] = 0;
         return n;
     }
-    if (uac.fill_min > hi) {
+    if (uac.fill_min > hi + UA_SLACK) {                 /* (3.1: the resampler holds the fill; only far off, a frame) */
         n++;
         uac.adj_up++;
-    } else if (uac.fill_min < lo) {
+    } else if (uac.fill_min + UA_SLACK < lo) {
         n--;
         uac.adj_down++;
     }
