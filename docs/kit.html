@@ -48,13 +48,13 @@ ul { margin: 4px 0; padding-left: 18px; }
 </head>
 <body>
 <div id="wrap">
-<div id="banner"><h1>user drum kit</h1><div class="sub">your own four sounds &nbsp;::&nbsp; for faded signal 2.6+</div></div>
+<div id="banner"><h1>user drum kit</h1><div class="sub">your own six sounds &nbsp;::&nbsp; for faded signal 2.6+ (DR5, DR6: 2.9+)</div></div>
 <div id="nav"><a href="./">install</a> <a href="names.html">names</a> <a href="manual.html">manual</a> <a href="https://github.com/AveyCole/faded-signal-fm1">source</a></div>
 
 <div class="entry"><div class="date">step one ~ pick your sounds</div><div class="body">
-  <h2>four sounds, one kit</h2>
+  <h2>six sounds, one kit</h2>
   Pick a sound for each drum track. WAV, MP3, OGG or anything your browser plays. They get turned into 22 kHz mono, trimmed of
-  silence, and brought up to full level. All four share about <b>3.7 seconds</b>; if they run over, the longest get shortened.
+  silence, and brought up to full level. All six share about <b>3.7 seconds</b>; if they run over, the longest get shortened.
   <div class="pads" id="pads"></div>
   <div id="cap" title="space used"><div></div></div>
   <div class="row" style="font-size:10px;color:#6d6a58" id="capText">nothing picked yet</div>
@@ -80,6 +80,7 @@ ul { margin: 4px 0; padding-left: 18px; }
     <li>The FM-1 shows a backup screen while writing, then restarts on its own.</li>
     <li>Your kit stays through Faded Signal updates. A new one replaces it.</li>
     <li>Tracks with no sound play nothing in the user kit.</li>
+    <li>DR5 and DR6 need Faded Signal 2.9 or newer. A kit that uses them won't load on older versions; one with only the first four still does.</li>
   </ul>
 </div></div>
 </div>
@@ -87,10 +88,10 @@ ul { margin: 4px 0; padding-left: 18px; }
 <script>
 "use strict";
 const KIT_AT = 0xB7000, KIT_SECT = 40, HDR = 256, RATE = 22050, CHUNK = 128;   // (small writes: phones' USB MIDI drops long ones now and then)
-const CAP = Math.floor((KIT_SECT * 4096 - HDR) / 2);           // samples, all four
-const TRACKS = ["KCK", "SNR", "MTL", "PRC"];
+const CAP = Math.floor((KIT_SECT * 4096 - HDR) / 2);           // samples, all six
+const TRACKS = ["KCK", "SNR", "MTL", "PRC", "DR5", "DR6"];   // (DR5, DR6: faded signal 2.9)
 const TAG = [0x7D, 0x44, 0x59];                                 // the backup protocol: F0 7D 'D' 'Y'
-const sounds = [null, null, null, null];                        // Float32Array at RATE, trimmed and normalized
+const sounds = TRACKS.map(() => null);                        // Float32Array at RATE, trimmed and normalized
 let actx = null;
 const $ = id => document.getElementById(id);
 const log = (s, err) => { $("log").textContent = s; $("log").className = err ? "err" : ""; };
@@ -99,7 +100,7 @@ const bar = f => { $("bar").firstElementChild.style.width = Math.round(f * 100) 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---- the pads
-for (let t = 0; t < 4; t++) {
+for (let t = 0; t < TRACKS.length; t++) {
   const d = document.createElement("div"); d.className = "pad";
   d.innerHTML = `<b>${TRACKS[t]}</b><canvas width="300" height="60"></canvas><div class="info">empty</div>
     <div class="row"><label class="file">pick<input type="file" accept="audio/*,.wav,.aif,.aiff" id="f${t}"></label>
@@ -152,7 +153,7 @@ function draw(t) {
 }
 function refresh() {
   const len = fitted(), used = len.reduce((a, b) => a + b, 0), raw = sounds.reduce((a, s) => a + (s ? s.data.length : 0), 0);
-  for (let t = 0; t < 4; t++) if (sounds[t]) {
+  for (let t = 0; t < TRACKS.length; t++) if (sounds[t]) {
     const cut = len[t] < sounds[t].data.length;
     $("pads").children[t].querySelector(".info").textContent =
       `${(len[t] / RATE).toFixed(2)} s${cut ? " (shortened from " + (sounds[t].data.length / RATE).toFixed(2) + ")" : ""} · ${sounds[t].name}`;
@@ -181,14 +182,14 @@ function image() {
   const len = fitted(), total = len.reduce((a, b) => a + b, 0);
   const img = new Uint8Array(HDR + total * 2), dv = new DataView(img.buffer);
   let off = 0;
-  for (let t = 0; t < 4; t++) {
+  for (let t = 0; t < TRACKS.length; t++) {
     const d = new Float32Array(len[t]); if (len[t]) { d.set(sounds[t].data.subarray(0, len[t])); fade(d); }
     for (let i = 0; i < len[t]; i++) dv.setInt16(HDR + off + i * 2, Math.max(-32767, Math.min(32767, Math.round(d[i] * 32767))), true);
     dv.setUint32(28 + t * 16, off, true); dv.setUint32(32 + t * 16, len[t], true);
     for (let i = 0; i < 3; i++) img[36 + t * 16 + i] = TRACKS[t].charCodeAt(i);
     off += len[t] * 2;
   }
-  dv.setUint32(0, 0x544B5346, true); dv.setUint16(4, 1, true); dv.setUint16(6, RATE, true);
+  dv.setUint32(0, 0x544B5346, true); dv.setUint16(4, sounds[4] || sounds[5] ? 2 : 1, true);   // (2: six sounds, faded signal 2.9; 1: four, any) dv.setUint16(6, RATE, true);
   dv.setUint32(8, off, true);
   const name = kitName() || "USER KIT";
   for (let i = 0; i < name.length; i++) img[16 + i] = name.charCodeAt(i);

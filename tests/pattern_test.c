@@ -42,19 +42,69 @@ int main(void)
     /* a song: all patterns, packed, back */
     { static pat_t keep[NPAT]; uint8_t used; uint8_t bpm = set.bpm;
       pat_chain = 3; pat_rep = 4; set.bpm = 133; pat_store(pat_cur); memcpy(keep, pat, sizeof pat); used = pat_used;
-      CHECK(song_save(2) == 0, "song save"); CHECK(song_read(2) == 3, "song kind 3");
+      CHECK(song_save(2) == 0, "song save"); CHECK(song_read(2) == 4, "song kind 4");
       printf("song: %d bytes in the slot\n", (int)slot_rlen(2));
       memset(pat, 0, sizeof pat); pat_chain = 0; pat_rep = 1; set.bpm = 90; blank();
       CHECK(song_load(2) == 0, "song load");
       CHECK(pat_chain == 3u && pat_rep == 4u && set.bpm == 133u && pat_used == used, "song header");
       for (k = 0; k < NPAT; k++) if (used >> k & 1u) CHECK(!memcmp(&pat[k], &keep[k], sizeof pat[k]), "song pattern bytes");
       set.bpm = bpm; }
-    /* a v2.5 song (one pattern) still loads, as A */
-    { static song2_t o; memset(&o, 0, sizeof o); o.a.magic = SONG2_MAGIC; memcpy(o.a.setb, &set, sizeof set); memcpy(o.a.engb, &eng, sizeof eng);
-      memcpy(o.a.laneb, &fs_lane, sizeof fs_lane); blank(); fs_g.steps[M_METAL][0] = 0x0F0Fu; o.a.g = fs_g; fs_stx_clear(); fs_stx.vel[M_METAL][3] = 50; memcpy(o.stx, &fs_stx, sizeof fs_stx);
-      slot_save(5, &o, sizeof o); blank();
-      CHECK(song_read(5) == 2 && song_load(5) == 0, "v2.5 song");
-      CHECK(pat_cur == 0u && pat_used == 1u && fs_g.steps[M_METAL][0] == 0x0F0Fu && fs_stx.vel[M_METAL][3] == 50u && pat[0].g.steps[M_METAL][0] == 0x0F0Fu, "v2.5 song as A"); }
+    /* (v2.9) the 7-track saves: v2.5's song (one pattern), v2.8's groove blobs, pattern bank and song all widened */
+    {   static song2_t o; static uint8_t img[PAT7_SIZE]; fs_lane_v3_t l7;
+        fs_groove_v3_t *g7 = (fs_groove_v3_t *)(void *)img;
+        uint8_t *lk7 = img + sizeof(fs_groove_v3_t), *st7 = lk7 + LK7_BYTES;
+        uint32_t m;
+        /* an old pattern: METAL steps, HEX (old track 4) steps and a lock, FM muted (old bit 6), CHORD's VELO (old 5) */
+        memset(img, 0, sizeof img);
+        g7->ver = 3; g7->swing = 55; g7->pages = 2; g7->mute = 1u << 6; g7->steps[M_METAL][0] = 0x0F0Fu; g7->steps[4][1] = 0x1234u;
+        g7->prm[4][G_VOL] = 99; g7->prm[2][G_PAN] = 30; g7->note[0][5] = 70; g7->deflen[0] = 3; g7->deflen[1] = 8; g7->deflen[2] = 2;
+        lk7[(4u * G_NS + 7u) * G_NLK + G_PITCH] = 61;
+        m = FS_ST_MAGIC; memcpy(st7, &m, 4); st7[4 + 2u * G_NT7 * G_NS + 5u * G_NS + 3u] = 50;   /* vel[5][3] */
+        memset(&l7, 0, sizeof l7); l7.magic = FS_LANE_MAGIC; for (k = 0; k < G_NT7; k++) l7.spd[k] = 1; l7.spd[6] = 2;
+#define CHECK7(where, what) do { const pat_t *q_ = (where); \
+        CHECK(q_->g.ver == G_VER && q_->g.swing == 55u && q_->g.pages == 2u && q_->g.mute == (1u << M_FM) && q_->g.steps[M_METAL][0] == 0x0F0Fu && q_->g.steps[M_HEX][1] == 0x1234u \
+              && q_->g.steps[M_DR5][1] == 0u && q_->g.prm[M_HEX][G_VOL] == 99u && q_->g.prm[M_METAL][G_PAN] == 30u && q_->g.note[0][5] == 70u \
+              && q_->lk[M_HEX][7][G_PITCH] == 61u && q_->lk[M_DR5][7][G_PITCH] == 0u && q_->stx[4 + 2u * G_NT * G_NS + M_CHORD * G_NS + 3u] == 50u, what); } while (0)
+        /* v2.5's song */
+        memset(&o, 0, sizeof o); o.a.magic = SONG2_MAGIC; memcpy(o.a.setb, &set, sizeof set); memcpy(o.a.engb, &eng, sizeof eng);
+        memcpy(o.a.laneb, &l7, sizeof l7); memcpy(&o.a.g, g7, sizeof o.a.g); memcpy(o.a.lk, lk7, LK7_BYTES); memcpy(o.stx, st7, STX7_SIZE);
+        slot_save(5, &o, sizeof o); blank();
+        CHECK(song_read(5) == 2 && song_load(5) == 0, "v2.5 song");
+        CHECK(pat_cur == 0u && pat_used == 1u && fs_lane.spd[M_FM] == 2u, "v2.5 song as A");
+        CHECK7(&pat[0], "v2.5 song widened");
+        /* v2.8's blobs 0, 2, 5 */
+        blob_save(0, g7, sizeof *g7);
+        { static uint8_t b[LKF7_SIZE]; m = FS_LK_MAGIC; memcpy(b, &m, 4); memcpy(b + 4, lk7, LK7_BYTES); blob_save(2, b, sizeof b); }
+        blob_save(5, st7, STX7_SIZE);
+        blob_save(6, "none", 4);
+        blank(); set_load(); pat_store(pat_cur);
+        CHECK7(&pat[pat_cur], "v2.8 blobs 0 2 5 widened");
+        /* v2.8's pattern bank: A playing, B in the bank */
+        { pat_hdr_t h = {0, 3, 0, 1}; m = PB_MAGIC;
+          memcpy(pb_buf, &m, 4); pb_buf[4] = 1; pb_buf[5] = pb_buf[6] = pb_buf[7] = 0;
+          pb_n = 8; pb_part = 0; pb_bad = 0; pk_sink = pb_sink; pk_nl = pk_nz = 0;
+          pk_bytes(&h, sizeof h); pk_end(); pk_bytes(img, sizeof img); pk_end();
+          while (pb_n < SECTOR_MAX) pb_buf[pb_n++] = 0;
+          blob_save(6, pb_buf, SECTOR_MAX); }
+        memset(pat, 0x55, sizeof pat); pat_used = 0;
+        pat_bank_load();
+        CHECK(pat_used == 3u, "v2.8 bank header");
+        CHECK7(&pat[1], "v2.8 bank pattern widened");
+        /* v2.8's song (SNG3): A and C */
+        { song3_hdr_t h3; memset(&h3, 0, sizeof h3); memcpy(h3.setb, &set, sizeof set); memcpy(h3.engb, &eng, sizeof eng); memcpy(h3.laneb, &l7, sizeof l7);
+          h3.p.cur = 2; h3.p.used = 5; h3.p.chain = 0; h3.p.rep = 1; m = SONG3_MAGIC;
+          slot_wbegin(6); slot_wput((const uint8_t *)&m, 4);
+          ss_n = 0; ss_bad = 0; pk_sink = ss_sink; pk_nl = pk_nz = 0;
+          pk_bytes(&h3, sizeof h3); pk_end(); pk_bytes(img, sizeof img); pk_end(); pk_bytes(img, sizeof img); pk_end();
+          if (ss_n) slot_wput(ss_buf, ss_n);
+          slot_wend(); }
+        blank();
+        CHECK(song_read(6) == 3 && song_load(6) == 0, "v2.8 song");
+        CHECK(pat_cur == 2u && pat_used == 5u && fs_lane.spd[M_FM] == 2u, "v2.8 song header");
+        CHECK7(&pat[0], "v2.8 song A widened");
+        pat_store(pat_cur);
+        CHECK7(&pat[2], "v2.8 song C widened, playing");
+    }
     puts(fails ? "FAILED" : "all pattern tests pass");
     return (int)fails;
 }

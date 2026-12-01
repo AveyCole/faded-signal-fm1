@@ -8,7 +8,7 @@
  *   ALGORITHM  the scale (18, as the 3DS app)      SELECT  the page
  *   KNOB 1-4   the page's four: TONE (EDIT), FILTER (LFO), ENVELOPE (ENV), TAPE (FX); GLOBAL (GLO): key, tempo, MIDI
  *   PLAY       the groove on / off, from any page  OCT- OCT+  the octave      SAVE  save now (else 2 s after a change)
- *   SEQ        the GROOVE page (again: back): white keys the 16 steps, black keys 1-6 mute the tracks, ALGORITHM
+ *   SEQ        the GROOVE page (again: back): white keys the 16 steps, black keys 1-9 mute the tracks, ALGORITHM
  *              the track, PRESETS the kit, SEL the knobs' bank (PITCH DECAY COLOR SHAPE / VOL PAN SWING TEMPO),
  *              ARP clears the track; hold a step on HEX / CHORD: KNOB 1 its note, 2 its length, 3 back to SHAPE's chord
  *   REC        SEQ REC: what you play (a note: HEX, a chord: CHORD) goes into the groove, on the step heard
@@ -407,6 +407,21 @@ static void set_check(void)
 #define NPAT 4u
 typedef struct { fs_groove_t g; uint8_t lk[G_NT][G_NS][G_NLK]; uint8_t stx[sizeof fs_stx]; } pat_t;
 static pat_t pat[NPAT];
+/* (v2.9) a pattern as v2.8 saved it: its groove (7 tracks), locks, step settings; widened in place to pat_t */
+#define LK7_BYTES (G_NT7 * G_NS * G_NLK)
+#define PAT7_SIZE (sizeof(fs_groove_v3_t) + LK7_BYTES + STX7_SIZE)
+static fs_groove_v3_t cv_g7 __attribute__((section(".pool")));   /* (a v2.8 groove on its way in) */
+static void pat_from7(pat_t *p)
+{
+    uint8_t *b = (uint8_t *)p;
+    const uint32_t g7 = sizeof(fs_groove_v3_t), olk = (uint32_t)(p->lk[0][0] - b), ostx = (uint32_t)(p->stx - b);
+    memmove(b + ostx, b + g7 + LK7_BYTES, STX7_SIZE);   /* from the back: the step settings, the locks, then the groove */
+    g_stx_widen(b + ostx);
+    memmove(b + olk, b + g7, LK7_BYTES);
+    g_lk_widen(b + olk);
+    memcpy(&cv_g7, b, g7);
+    g_groove_from_v3(&p->g, &cv_g7);
+}
 static volatile uint8_t pat_cur, pat_used = 1u, pat_chain, pat_rep = 1u, pat_loops, pat_lock, pat_moved;
 static volatile int8_t pat_next = -1;
 static uint8_t pat_dirty;
@@ -500,9 +515,10 @@ static int uk_run(void)                          /* until the targets are full: 
 }
 
 /* the patterns not playing, over a power-off: blobs 6 and 7, packed (a bank too full for them is not kept) */
-#define PB_MAGIC 0x42505346u                    /* "FSPB" */
+#define PB_MAGIC 0x42505346u                    /* "FSPB": (v2.6 .. v2.8) 7 tracks */
+#define PB9_MAGIC 0x39505346u                   /* "FSP9": (v2.9) 9 tracks */
 typedef struct { uint8_t cur, used, chain, rep; } pat_hdr_t;
-static uint8_t pb_buf[SECTOR_MAX];
+static uint8_t pb_buf[SECTOR_MAX] __attribute__((section(".pool")));
 static uint32_t pb_n, pb_part;
 static int pb_bad;
 static void pb_sink(uint8_t b)
@@ -519,7 +535,7 @@ static void pb_sink(uint8_t b)
 static int pat_bank_save(void)
 {
     pat_hdr_t h = {pat_cur, pat_used, pat_chain, pat_rep};
-    uint32_t i, m = PB_MAGIC;
+    uint32_t i, m = PB9_MAGIC;
     memcpy(pb_buf, &m, 4); pb_buf[4] = 1; pb_buf[5] = pb_buf[6] = pb_buf[7] = 0;
     pb_n = 8; pb_part = 0; pb_bad = 0; pk_sink = pb_sink; pk_nl = pk_nz = 0;
     pk_bytes(&h, sizeof h); pk_end();
@@ -544,13 +560,21 @@ static void pat_bank_load(void)                  /* at power-on, after the groov
     pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1;
     if (blob_load(6, pb_buf, SECTOR_MAX)) goto done;
     memcpy(&m, pb_buf, 4);
-    if (m != PB_MAGIC || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
+    if ((m != PB_MAGIC && m != PB9_MAGIC) || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
     pr_parts = pb_buf[4]; pr_part = 0; pr_n = 8; uk_src = pb_src;
     d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
     if (uk_run() || h.cur >= NPAT || !(h.used >> h.cur & 1u) || h.chain >= NPAT || h.rep < 1u || h.rep > 8u) goto done;
-    for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) { d[n] = (uint8_t *)&pat[i]; len[n++] = sizeof pat[i]; }
-    uk_to(d, len, n);
-    if (n && uk_run()) goto done;
+    if (m == PB_MAGIC) {                         /* (v2.8's: each pattern read as it was, then widened) */
+        for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) {
+            d[0] = (uint8_t *)&pat[i]; len[0] = PAT7_SIZE; uk_to(d, len, 1);
+            if (uk_run()) goto done;
+            pat_from7(&pat[i]);
+        }
+    } else {
+        for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) { d[n] = (uint8_t *)&pat[i]; len[n++] = sizeof pat[i]; }
+        uk_to(d, len, n);
+        if (n && uk_run()) goto done;
+    }
     pat_cur = h.cur; pat_used = h.used; pat_chain = h.chain; pat_rep = h.rep;
 done:
     pat_store(pat_cur);
@@ -582,51 +606,65 @@ static void set_load(void)
         uint32_t i; eng.magic = ENG_MAGIC; eng.live = 0; for (i = 0; i < NUSER; i++) eng.user[i] = 0;
         if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
     }
-    if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) {   /* the groove: blob 0 (v1.9's: 6 tracks, converted) */
+    /* the groove: blob 0 ((v2.9) v2.0 .. v2.8's: 7 tracks, v1.9's: 6, converted) */
+    if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) {
         static fs_groove_v2_t og;
-        if (!blob_load(0, &og, sizeof og) && og.ver == 2u) fs_groove_from_v2(&og); else fs_groove_default();
+        if (!blob_load(0, &cv_g7, sizeof cv_g7) && cv_g7.ver == 3u) g_groove_from_v3(&fs_g, &cv_g7);
+        else if (!blob_load(0, &og, sizeof og) && og.ver == 2u) fs_groove_from_v2(&og);
+        else fs_groove_default();
     }
     fs_groove_check();
     { uint32_t h; for (h = 0; h < G_NSYN; h++) if (fs_g.preset[h] > nsounds()) fs_g.preset[h] = 0; }   /* the synth lanes' presets (+ 1) */
-    if (blob_load(2, &fs_lkf, sizeof fs_lkf) || fs_lkf.magic != FS_LK_MAGIC) {   /* none, or not ours: no locks */
-        static struct { uint32_t magic; uint8_t lk[6][G_NS][G_NLK]; } ol;   /* (v1.9's: 6 tracks) */
-        uint8_t *b = &fs_lk[0][0][0]; uint32_t i;
-        for (i = 0; i < sizeof fs_lk; i++) b[i] = 0;
-        if (!blob_load(2, &ol, sizeof ol) && ol.magic == FS_LK_MAGIC) {
-            const uint8_t *a = &ol.lk[0][0][0];
-            for (i = 0; i < sizeof ol.lk; i++) b[i] = a[i];
-        }
+    if (blob_load(2, &fs_lkf, sizeof fs_lkf) || fs_lkf.magic != FS_LK_MAGIC) {   /* the locks: blob 2 (older: widened) */
+        const uint32_t LK6 = 4u + 6u * G_NS * G_NLK, R = G_NS * G_NLK;
+        uint8_t *b = &fs_lk[0][0][0];
+        if (!blob_load(2, &fs_lkf, LKF7_SIZE) && fs_lkf.magic == FS_LK_MAGIC) { memset(b + G_NT7 * R, 0, sizeof fs_lk - G_NT7 * R); g_lk_widen(b); }
+        else if (!blob_load(2, &fs_lkf, LK6) && fs_lkf.magic == FS_LK_MAGIC) {   /* (v1.9's: 6 tracks, HEX CHORD to 6 7) */
+            memset(b + 6u * R, 0, sizeof fs_lk - 6u * R);
+            memmove(b + 6u * R, b + 4u * R, 2u * R); memset(b + 4u * R, 0, 2u * R);
+        } else memset(b, 0, sizeof fs_lk);
+        fs_lkf.magic = FS_LK_MAGIC;
     }
     fs_lk_check();
-    {   /* blob 3: the lanes and (v2.7) the MIDI settings after them, (v2.9) then the LFO and the sidechain */
+    {   /* blob 3: the lanes, (v2.7) the MIDI settings, (v2.9) the LFO and the sidechain; v2.8's and older: widened */
         static uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod];
+        const uint32_t L7 = sizeof(fs_lane_v3_t), M7 = sizeof(fs_midi_v3_t);
+        fs_lane_v3_t l7; fs_midi_v3_t m7;
+        uint32_t mg = 0, ok = 0;
         memset(b3, 0, sizeof b3);
         mod_default();
-        if (!blob_load(3, b3, sizeof b3) || !blob_load(3, b3, sizeof fs_lane + sizeof fs_midi)) {
-            uint32_t mg;
-            memcpy(&fs_lane, b3, sizeof fs_lane);
-            memcpy(&fs_midi, b3 + sizeof fs_lane, sizeof fs_midi);
-            memcpy(&mg, b3 + sizeof fs_lane + sizeof fs_midi, 4);
-            if (mg == MOD_MAGIC) memcpy(&fs_mod, b3 + sizeof fs_lane + sizeof fs_midi, sizeof fs_mod);
-            if (fs_midi.magic != FS_MIDI_MAGIC) { static const uint8_t DN[4] = {36, 38, 42, 39}; memset(&fs_midi, 0, sizeof fs_midi); fs_midi.magic = FS_MIDI_MAGIC; memcpy(fs_midi.note, DN, 4); }
+        if (!blob_load(3, b3, sizeof b3)) {
+            memcpy(&fs_lane, b3, sizeof fs_lane); memcpy(&fs_midi, b3 + sizeof fs_lane, sizeof fs_midi);
+            memcpy(&fs_mod, b3 + sizeof fs_lane + sizeof fs_midi, sizeof fs_mod);
+            ok = 1;
+        } else if (!blob_load(3, b3, L7 + M7 + sizeof fs_mod) || !blob_load(3, b3, L7 + M7)) {   /* (v2.9's tests, v2.7, v2.8) */
+            memcpy(&l7, b3, L7); memcpy(&m7, b3 + L7, M7);
+            g_lane_from_v3(&l7); g_midi_from_v3(&m7);
+            memcpy(&mg, b3 + L7 + M7, 4);
+            if (mg == MOD_MAGIC) memcpy(&fs_mod, b3 + L7 + M7, sizeof fs_mod);
+            ok = l7.magic == FS_LANE_MAGIC;
+        } else if (!blob_load(3, &l7, L7) && l7.magic == FS_LANE_MAGIC) { g_lane_from_v3(&l7); ok = 1; }   /* (v2.0 .. v2.6) */
+        if (!ok || fs_lane.magic != FS_LANE_MAGIC) {
+            fs_lane_v2_t ol;
+            uint32_t i; fs_lane.magic = FS_LANE_MAGIC; for (i = 0; i < G_NT; i++) fs_lane.spd[i] = 1;
+            fs_lane.eng[0] = fs_lane.eng[1] = 0; fs_lane.eng[2] = 1;
+            if (!blob_load(3, &ol, sizeof ol) && ol.magic == FS_LANE_MAGIC) {   /* (v1.9's: 6 lanes) */
+                for (i = 0; i < 6u; i++) fs_lane.spd[g_t7(i)] = ol.spd[i];
+                fs_lane.eng[0] = ol.eng[0]; fs_lane.eng[1] = ol.eng[1];
+            }
         }
+        if (fs_midi.magic != FS_MIDI_MAGIC) { memset(&fs_midi, 0, sizeof fs_midi); fs_midi.magic = FS_MIDI_MAGIC; memcpy(fs_midi.note, FS_MIDI_DN, G_ND); }
     }
     fs_midi_check();
-    if (fs_lane.magic != FS_LANE_MAGIC && (blob_load(3, &fs_lane, sizeof fs_lane) || fs_lane.magic != FS_LANE_MAGIC)) {   /* the lanes' speeds: blob 3 */
-        fs_lane_v2_t ol;
-        uint32_t i; fs_lane.magic = FS_LANE_MAGIC; for (i = 0; i < G_NT; i++) fs_lane.spd[i] = 1;
-        fs_lane.eng[0] = fs_lane.eng[1] = 0; fs_lane.eng[2] = 1;
-        if (!blob_load(3, &ol, sizeof ol) && ol.magic == FS_LANE_MAGIC) {   /* (v1.9's: 6 lanes) */
-            for (i = 0; i < 6u; i++) fs_lane.spd[i] = ol.spd[i];
-            fs_lane.eng[0] = ol.eng[0]; fs_lane.eng[1] = ol.eng[1];
-        }
-    }
     if (!(fs_g.snd_ok >> 2 & 1u)) {              /* the FM lane, never given a sound: EINSTOF PIANO */
         uint32_t i;
         for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == 1u) { lane_sound(2, i); break; }   /* (the first FM one: FM BELLS) */
     }
     { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }
-    if (blob_load(5, &fs_stx, sizeof fs_stx) || fs_stx.magic != FS_ST_MAGIC) fs_stx_clear();   /* the step settings: blob 5 */
+    if (blob_load(5, &fs_stx, sizeof fs_stx) || fs_stx.magic != FS_ST_MAGIC) {   /* the step settings: blob 5 (v2.8's: widened) */
+        if (!blob_load(5, &fs_stx, STX7_SIZE) && fs_stx.magic == FS_ST_MAGIC) g_stx_widen((uint8_t *)&fs_stx);
+        else fs_stx_clear();
+    }
     fs_stx_check();
     preset_refind();
     pat_bank_load();
@@ -1038,13 +1076,13 @@ static void take_commit(void)
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
 }
-/* (v2.9) EDIT held on TONE: the keys play the kit, white keys KICK SNARE METAL PERC over and over; with REC armed and
+/* (v2.9) EDIT held on TONE: the keys play the kit, white keys the six drums over and over; with REC armed and
  * playing, a hit goes on the drum's step heard (the nearer one) */
 static void drum_key(uint32_t k)
 {
     uint32_t t;
     if (black_key(k)) return;
-    t = WHITE_OF[k] % 4u;
+    t = WHITE_OF[k] % G_ND;
     fs_drum_live |= (uint8_t)(1u << t);
     if (rec_arm && fs_play && fs_gq >= 0) {
         uint32_t d = g_div(t), q = (uint32_t)fs_gq, st = q / d, pos = ((q % d) * 1024u + fs_qfrac) / d, early = pos >= 512u;
@@ -1076,7 +1114,7 @@ static void rec_off(uint32_t note)
 }
 
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
-static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM"};
+static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "HEX", "CHD", "FM"};
 static const char *const G_PNAME[5][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
                                           {"SPEED", "MIDI", "NOTE", ""}, {"PATTERN", "CHAIN", "REPEAT", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
@@ -1086,12 +1124,14 @@ static uint32_t save_down, save_t;             /* SAVE pressed: a tap saves, hel
 static uint32_t arp_hold, arp_hold_t;           /* ARP pressed on the GROOVE page: clears the track if held 0.7 s */              /* ... it was on when pressed; a knob turned while it was held */
 static void note_name(char *s, uint32_t n) { put_u(put(s, NOTE_NAME[n % 12u]), n / 12u - 1u); }
 
-static void draw_groove(int32_t ps)
+/* (v2.9) nine rows of 13 from y 60 (the key's line gives its room on GROOVE), in two strips (the canvas holds 96) */
+#define GR_Y0 60
+static void draw_grows(uint32_t t0, uint32_t t1, int32_t ps)
 {
-    uint32_t t, s, p;
-    cv_begin(240, 92, C_BG);
-    for (t = 0; t < G_NT; t++) {
-        int32_t y = 1 + (int32_t)t * 13;          /* (7 rows of 13: the FM lane fits) */
+    uint32_t t, s;
+    cv_begin(240, (t1 - t0) * 13u, C_BG);
+    for (t = t0; t < t1; t++) {
+        int32_t y = 1 + (int32_t)(t - t0) * 13;
         uint32_t muted = fs_g.mute >> t & 1u;
         cv_text(2, y - 1, &FONT_S, G_TNAME[t], t == g_track ? C_ACC : muted ? C_BAR : C_FAINT);
         if (fs_lane.spd[t] != 1u) cv_rect(31, y + (fs_lane.spd[t] ? 8 : 1), 3, 3, C_ACC);   /* not 1X: a dot (low: slower) */
@@ -1105,9 +1145,12 @@ static void draw_groove(int32_t ps)
             if ((int32_t)st == g_held && t == g_track) cv_rect(36 + (int32_t)s * 13, y + 9, 11, 2, C_CREAM);   /* held */
         }
     }
-    for (p = 0; p < 4u; p++)                     /* the pages: this one, the pattern's, the playhead's */
-        cv_rect(196 + (int32_t)p * 11, 0, 8, 0 + 1, RGB(0, 0, 0)), (void)0;
-    cv_blit(0, 84);
+    cv_blit(0, (uint32_t)(GR_Y0 + (int32_t)t0 * 13));
+}
+static void draw_groove(int32_t ps)
+{
+    draw_grows(0, 5, ps);
+    draw_grows(5, G_NT, ps);
 }
 static void draw_gparams(void)
 {
@@ -1158,7 +1201,7 @@ static void draw_gparams(void)
             else continue;
         } else if (g_bank == 3u && c) {          /* the track's MIDI out: its channel, a drum's note */
             if (c == 1u) { if (fs_midi.ch[g_track]) put_u(s, fs_midi.ch[g_track]); else put(s, "OFF"); v = fs_midi.ch[g_track] * 127u / 16u; }
-            else if (c == 2u && g_track < 4u) { put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
+            else if (c == 2u && g_track < G_ND) { put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
             else continue;
         } else if (g_bank == 3u) {               /* the lane's speed */
             put(s, G_SPD_NAME[fs_lane.spd[g_track]]); v = (G_NSPD - 1u - fs_lane.spd[g_track]) * 127u / (G_NSPD - 1u);
@@ -1319,11 +1362,11 @@ static void draw_fx(void)
 
 /* ---- the MIXER page (EDIT): the six tracks' levels, the keys' level, the swing */
 static uint32_t mix_bank;
-/* nine faders: the seven tracks' volumes, the keys' level, the swing; the knobs turn four at a time (SEL: the next four) */
-#define MIX_N 9u
+/* eleven faders: the nine tracks' volumes, the keys' level, the swing; the knobs turn four at a time (SEL: the next four) */
+#define MIX_N (G_NT + 2u)                       /* (v2.9) eleven */
 #define MIX_BANKS 3u
-static const char *const MIX_NAME[MIX_N] = {"KCK", "SNR", "MTL", "PRC", "HEX", "CHD", "FM", "LIV", "SWG"};
-static const char *const MIX_LONG[MIX_N] = {"KICK", "SNARE", "METAL", "PERC", "HEX", "CHORD", "FM", "LIVE KEYS", "SWING"};
+static const char *const MIX_NAME[MIX_N] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "HEX", "CHD", "FM", "LIV", "SWG"};
+static const char *const MIX_LONG[MIX_N] = {"KICK", "SNARE", "METAL", "PERC", "DR5", "DR6", "HEX", "CHORD", "FM", "LIVE KEYS", "SWING"};
 static uint32_t mix_get(uint32_t i)
 {
     if (i < G_NT) return fs_g.prm[i][G_VOL];
@@ -1343,17 +1386,17 @@ static void draw_mix_body(void)
     uint32_t i;
     char s[40];
     cv_text((240 - text_w(&FONT_S, "MIXER")) / 2, 0, &FONT_S, "MIXER", C_ACC);
-    for (i = 0; i < MIX_N; i++) {                /* nine faders: the four the knobs turn lit, their knob numbers */
-        int32_t x = 3 + (int32_t)i * 26, top = 22, h = 66;
+    for (i = 0; i < MIX_N; i++) {                /* (v2.9) eleven faders: the four the knobs turn lit and named */
+        int32_t x = 3 + (int32_t)i * 21, top = 22, h = 66;
         uint32_t v = mix_get(i), sw = i == MIX_N - 1u, on = i / 4u == mix_bank, c = i % 4u;
         uint32_t fill = sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;
         uint32_t hot = on && mix_knob == c + 1u;
-        cv_rect(x + 8, top, 10, h, C_BAR);
-        cv_rect(x + 8, top + h - (int32_t)fill, 10, (int32_t)fill, hot ? C_ACC : on ? C_TEAL : C_FAINT);
-        cv_text(x + (26 - text_w(&FONT_S, MIX_NAME[i])) / 2, top + h + 2, &FONT_S, MIX_NAME[i], hot ? C_ACC : on ? C_CREAM : C_FAINT);
-        put_u(s, v);
-        cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 20, &FONT_S, s, on ? C_CREAM : C_FAINT);
-        if (on) { put_u(put(s, "K"), c + 1u); cv_text(x + (26 - text_w(&FONT_S, s)) / 2, top + h + 38, &FONT_S, s, hot ? C_ACC : C_TEAL); }
+        cv_rect(x + 6, top, 9, h, C_BAR);
+        cv_rect(x + 6, top + h - (int32_t)fill, 9, (int32_t)fill, hot ? C_ACC : on ? C_TEAL : C_FAINT);
+        if (on) {                                /* names staggered (the faders are close), values below */
+            int32_t ly = top + h + 2 + (int32_t)(c & 1u) * 18;
+            cv_text(x + 10 - text_w(&FONT_S, MIX_NAME[i]) / 2, ly, &FONT_S, MIX_NAME[i], hot ? C_ACC : C_CREAM);
+        }
     }
     if (mix_knob) {                              /* the knob being turned, by name */
         uint32_t fi = mix_bank * 4u + mix_knob - 1u;
@@ -1363,7 +1406,7 @@ static void draw_mix_body(void)
         put_u(p, mix_get(fi));
         cv_text((240 - text_w(&FONT_S, s)) / 2, 134, &FONT_S, s, C_ACC);
     } else {
-        static const char *const HINT[MIX_BANKS] = {"SEL: HEX CHORD FM LIVE", "SEL: SWING", "SEL: BACK TO THE DRUMS"};
+        static const char *const HINT[MIX_BANKS] = {"SEL: DR5 DR6 HEX CHORD", "SEL: FM LIVE SWING", "SEL: BACK TO THE DRUMS"};
         const char *h = HINT[mix_bank % MIX_BANKS];
         cv_text((240 - text_w(&FONT_S, h)) / 2, 134, &FONT_S, h, C_FAINT);
     }
@@ -1428,21 +1471,24 @@ static void splash(void)
 #define SONG_MAGIC 0x474E4F53u                  /* "SONG": v2.4's (no step settings) */
 #define SONG2_MAGIC 0x32474E53u                 /* "SNG2": v2.5's (one pattern) */
 #define SONG3_MAGIC 0x33474E53u                 /* "SNG3": (v2.6) packed, the patterns */
+#define SONG4_MAGIC 0x34474E53u                 /* "SNG4": (v2.9) the same, 9 tracks */
 #define NSONG 8u
-typedef struct {
+typedef struct {                                /* (v2.4, v2.5: 7 tracks) */
     uint32_t magic;
-    uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane];
-    fs_groove_t g;
-    uint8_t lk[G_NT][G_NS][G_NLK];
+    uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof(fs_lane_v3_t)];
+    fs_groove_v3_t g;
+    uint8_t lk[G_NT7][G_NS][G_NLK];
 } song1_t;
-typedef struct { song1_t a; uint8_t stx[sizeof fs_stx]; } song2_t;
-typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane]; pat_hdr_t p; } song3_hdr_t;
+typedef struct { song1_t a; uint8_t stx[STX7_SIZE]; } song2_t;
+typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof(fs_lane_v3_t)]; pat_hdr_t p; } song3_hdr_t;   /* (v2.6 .. v2.8) */
+typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane]; pat_hdr_t p; } song4_hdr_t;
 static uint32_t song_sel, song_used, song_back;
-static int song_read(uint32_t i)                 /* 3, 2, 1: the song's kind; 0 none (only its header and crc read) */
+static int song_read(uint32_t i)                 /* 4, 3, 2, 1: the song's kind; 0 none (only its header and crc read) */
 {
     int32_t n = slot_rlen(i);
     uint32_t m = 0;
     if (n < 4 || slot_rget(i, 0, &m, 4)) return 0;
+    if (m == SONG4_MAGIC) return 4;
     if (m == SONG3_MAGIC) return 3;
     if (m == SONG2_MAGIC && n == (int32_t)sizeof(song2_t)) return 2;
     if (m == SONG_MAGIC && n == (int32_t)sizeof(song1_t)) return 1;
@@ -1460,8 +1506,8 @@ static int ss_bad;
 static void ss_sink(uint8_t b) { if (ss_n == sizeof ss_buf) { if (slot_wput(ss_buf, ss_n)) ss_bad = 1; ss_n = 0; } ss_buf[ss_n++] = b; }
 static int song_save(uint32_t i)
 {
-    song3_hdr_t h;
-    uint32_t k, m = SONG3_MAGIC;
+    song4_hdr_t h;
+    uint32_t k, m = SONG4_MAGIC;
     eng_stamp();
     memcpy(h.setb, &set, sizeof set); memcpy(h.engb, &eng, sizeof eng); memcpy(h.laneb, &fs_lane, sizeof fs_lane);
     h.p.cur = pat_cur; h.p.used = pat_used; h.p.chain = pat_chain; h.p.rep = pat_rep;
@@ -1493,27 +1539,46 @@ static int sr_src(void)
     return ss_buf[sr_n++];
 }static int song_load(uint32_t i)                 /* (the sound picks it up at once: the last copy with the audio held off) */
 {
-    song3_hdr_t h;
+    song4_hdr_t h;
+    fs_lane_v3_t l7;
     int v = song_read(i);
     if (!v) return -1;
     pat_lock = 1;                                /* (no pattern change from the ISR meanwhile) */
-    if (v == 3) {
+    if (v >= 3) {
         uint8_t *d[NPAT]; uint32_t len[NPAT], n = 0, k;
         sr_i = i; sr_len = (uint32_t)slot_rlen(i); sr_off = 4; ss_n = 0; sr_n = 0;   /* (past the magic) */
         uk_src = sr_src;
-        d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
-        if (uk_run() || h.p.cur >= NPAT || !(h.p.used >> h.p.cur & 1u) || h.p.chain >= NPAT || h.p.rep < 1u || h.p.rep > 8u) { pat_lock = 0; return -1; }
-        for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) { d[n] = (uint8_t *)&pat[k]; len[n++] = sizeof pat[k]; }
-        uk_to(d, len, n);
-        if (uk_run()) { pat_lock = 0; return -1; }   /* (a crc checked file: only a truncated one) */
+        if (v == 3) {                            /* (v2.6 .. v2.8: 7 tracks, each pattern widened) */
+            song3_hdr_t h3;
+            d[0] = (uint8_t *)&h3; len[0] = sizeof h3; uk_to(d, len, 1);
+            if (uk_run()) { pat_lock = 0; return -1; }
+            memcpy(h.setb, h3.setb, sizeof h.setb); memcpy(h.engb, h3.engb, sizeof h.engb); h.p = h3.p;
+            memcpy(&l7, h3.laneb, sizeof l7);
+        } else {
+            d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
+            if (uk_run()) { pat_lock = 0; return -1; }
+        }
+        if (h.p.cur >= NPAT || !(h.p.used >> h.p.cur & 1u) || h.p.chain >= NPAT || h.p.rep < 1u || h.p.rep > 8u) { pat_lock = 0; return -1; }
+        if (v == 3) {
+            for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) {
+                d[0] = (uint8_t *)&pat[k]; len[0] = PAT7_SIZE; uk_to(d, len, 1);
+                if (uk_run()) { pat_lock = 0; return -1; }
+                pat_from7(&pat[k]);
+            }
+        } else {
+            for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) { d[n] = (uint8_t *)&pat[k]; len[n++] = sizeof pat[k]; }
+            uk_to(d, len, n);
+            if (uk_run()) { pat_lock = 0; return -1; }   /* (a crc checked file: only a truncated one) */
+        }
     } else {                                     /* one pattern (v2.4, v2.5): read into the bank's room, played as A */
         song2_t *o = (song2_t *)(void *)pat;
         if (slot_load(i, o, v == 2 ? sizeof(song2_t) : sizeof(song1_t))) { pat_lock = 0; return -1; }
         fm1_irq_off();
-        memcpy(&set, o->a.setb, sizeof set); memcpy(&eng, o->a.engb, sizeof eng); memcpy(&fs_lane, o->a.laneb, sizeof fs_lane);
-        fs_g = o->a.g;
-        memcpy(fs_lk, o->a.lk, sizeof fs_lk);
-        if (v == 2) memcpy(&fs_stx, o->stx, sizeof fs_stx); else fs_stx_clear();
+        memcpy(&set, o->a.setb, sizeof set); memcpy(&eng, o->a.engb, sizeof eng);
+        memcpy(&l7, o->a.laneb, sizeof l7); g_lane_from_v3(&l7);
+        memcpy(&cv_g7, &o->a.g, sizeof cv_g7); g_groove_from_v3(&fs_g, &cv_g7);
+        memcpy(fs_lk, o->a.lk, LK7_BYTES); g_lk_widen(&fs_lk[0][0][0]);
+        if (v == 2) { memcpy(&fs_stx, o->stx, STX7_SIZE); g_stx_widen((uint8_t *)&fs_stx); } else fs_stx_clear();
         pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1; pat_loops = 0;
         fs_stx_check(); fs_groove_check(); fs_lk_check();
         pat_store(0);                            /* (over the room it was read into) */
@@ -1523,7 +1588,8 @@ static int sr_src(void)
         preset_refind();
         return 0;
     }    fm1_irq_off();
-    memcpy(&set, h.setb, sizeof set); memcpy(&eng, h.engb, sizeof eng); memcpy(&fs_lane, h.laneb, sizeof fs_lane);
+    memcpy(&set, h.setb, sizeof set); memcpy(&eng, h.engb, sizeof eng);
+    if (v == 3) g_lane_from_v3(&l7); else memcpy(&fs_lane, h.laneb, sizeof fs_lane);
     pat_cur = h.p.cur; pat_used = h.p.used; pat_chain = h.p.chain; pat_rep = h.p.rep; pat_next = -1; pat_loops = 0;
     pat_fetch(pat_cur);
     fs_stx_check();
@@ -1664,8 +1730,8 @@ static void app_main(void)
                 g_turned = 0;
                 if (!g_was_on) { g_set(g_track, st, 1); g_dirty = 1; }
                 g_held = (int32_t)st;
-            } else if (BLACK_IDX[k] < (int8_t)G_NT) {   /* black keys 1-6: the tracks' mutes */
-                fs_g.mute ^= (uint8_t)(1u << BLACK_IDX[k]);
+            } else if (BLACK_IDX[k] < (int8_t)G_NT) {   /* black keys 1-9: the tracks' mutes */
+                fs_g.mute ^= (uint16_t)(1u << BLACK_IDX[k]);
                 g_dirty = 1;
             }
         }
@@ -1861,7 +1927,7 @@ static void app_main(void)
                     pat_dirty = 1;
                 } else if (g_bank == 3u && k) {  /* the track's MIDI out: its channel (OFF, 1-16), a drum's note */
                     if (k == 1u) fs_midi.ch[g_track] = (uint8_t)clampi((int32_t)fs_midi.ch[g_track] + e, 0, 16);
-                    else if (k == 2u && g_track < 4u) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);
+                    else if (k == 2u && g_track < G_ND) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);
                 } else if (g_bank == 3u) {       /* the lane's speed */
                     if (k == 0u) fs_lane.spd[g_track] = (uint8_t)clampi((int32_t)fs_lane.spd[g_track] - e, 0, G_NSPD - 1);
                 } else if (k < 2u && g_held >= 0) {   /* the held step's VOL / PAN locks */
@@ -1972,14 +2038,14 @@ static void app_main(void)
         } else {
         if (page_drawn == PG_TONE) { draw_head(); name_drawn = info_drawn = ~0u; page_drawn = ~0u; }   /* (from HOME: all again) */
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
-        if (page != page_drawn && page_drawn != NPAGE) lcd_fill(0, 82, 240, 158, C_BG);   /* another page: what the last one left goes first */
+        if (page != page_drawn && page_drawn != NPAGE) { lcd_fill(0, 82, 240, 158, C_BG); if (page_drawn == PG_GROOVE) info_drawn = ~0u; }   /* another page: what the last one left goes first (GROOVE: the key's line too) */
         {
             uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | (uint32_t)(page == PG_SONG) << 31 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
             ns ^= (uint32_t)pat_cur * 0x9E3779B1u;   /* (the groove's header: its pattern) */
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }
         info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13 | drum_keys << 14;
-        if (info != info_drawn) { info_drawn = info; draw_info(); }
+        if (info != info_drawn && page != PG_GROOVE) { info_drawn = info; draw_info(); }   /* (GROOVE: the grid has its room) */
         if (page == PG_GROOVE) {                 /* the grid (and the playhead), the track's four */
             const uint8_t *gb = (const uint8_t *)&fs_g;
             uint32_t gp = g_track | g_bank << 3 | (uint32_t)(g_held + 1) << 5 | g_view << 12, gg;   /* (fields apart: bank 2 and step 1 once read the same) */
@@ -1989,7 +2055,7 @@ static void app_main(void)
             for (k = 0; k < G_NT; k++) gp = gp * 31u + fs_lane.spd[k];
             for (k = 0; k < G_NS; k++) gp = gp * 31u + (uint8_t)fs_stx.nud[g_track][k] + fs_stx.cha[g_track][k] * 37u + fs_stx.vel[g_track][k] * 1031u + fs_stx.rat[g_track][k] * 65537u;
             gp = gp * 31u + fs_stx.lcha[g_track];
-            gp = gp * 31u + fs_midi.ch[g_track] + (g_track < 4u ? fs_midi.note[g_track] : 0u) * 17u;
+            gp = gp * 31u + fs_midi.ch[g_track] + (g_track < G_ND ? fs_midi.note[g_track] : 0u) * 17u;
             gp = gp * 31u + (pat_cur | (uint32_t)(pat_next + 1) << 3 | (uint32_t)pat_chain << 6 | (uint32_t)pat_rep << 9);   /* (the step settings: the track's) */
             gp = gp * 31u + set.bpm;
             gg = gp * 31u + (uint32_t)(fs_gstep + 1);

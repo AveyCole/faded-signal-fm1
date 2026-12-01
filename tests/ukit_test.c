@@ -27,6 +27,25 @@ int main(void)
     fs_g.prm[M_KICK][G_PITCH] = 64; fs_g.prm[M_KICK][G_DECAY] = 20; g_trigger_drum(M_KICK, 0); n = 0;
     while (g_dv[M_KICK].on && n < 20000u) { g_tick(&g_dv[M_KICK]); n++; }
     printf("DECAY 20: ends after %u\n", (unsigned)n); if (n >= 8800u) fails++;
+    /* (v2.9) a v1 kit (four): DR5 / DR6 have nothing; a v2 kit (six): DR6 plays its sample */
+    if (g_uk.s[4].len || g_uk.s[5].len) { puts("FAIL v1 kit: samples 5 6"); fails++; }
+    g_trigger_drum(M_DR6, 0); if (g_dv[M_DR6].on && g_dv[M_DR6].type == G_DV_SMP) { puts("FAIL v1 kit: DR6 a sample"); fails++; }
+    memset(&h, 0, sizeof h); h.magic = UK_MAGIC; h.ver = 2; h.rate = 22050; memcpy(h.name, "SIX", 3); off = 0;
+    for (t = 0; t < G_ND; t++) { h.s[t].off = off; h.s[t].len = 1000u + t * 100u; for (i = 0; i < h.s[t].len; i++) d[off / 2u + i] = (int16_t)(15000.0 * sin(i * 0.1 * (t + 1))); off += h.s[t].len * 2u; }
+    h.data_len = off; h.crc = crc(host_ukit + UK_HDR, off); memcpy(host_ukit, &h, sizeof h);
+    g_uk_check(); fs_groove_kit(G_KIT_USER);
+    g_trigger_drum(M_DR6, 0); n = 0;
+    while (g_dv[M_DR6].on && n < 20000u) { g_tick(&g_dv[M_DR6]); n++; }
+    printf("v2 kit ok %u, DR6 sample: %u output samples (want ~3000)\n", g_uk_ok, (unsigned)n);
+    if (!g_uk_ok || n < 2900u || n > 3010u) fails++;
+    /* the kits' own DR5 (a clap) and DR6 (a tom) sound */
+    fs_groove_kit(0);
+    for (t = M_DR5; t <= M_DR6; t++) {
+        pk = 0; n = 0; g_trigger_drum(t, 0);
+        while (g_dv[t].on && n < 88200u) { int32_t s = g_tick(&g_dv[t]); if (s < 0) s = -s; if (s > pk) pk = s; n++; }
+        printf("%s: %u samples, peak %d\n", t == M_DR5 ? "clap" : "tom", (unsigned)n, (int)pk);
+        if (pk < 4000 || n < 500u || n >= 88200u) fails++;
+    }
     (void)tail; (void)L_; (void)R_;
     puts(fails ? "FAILED" : "all kit tests pass");
     return (int)fails;

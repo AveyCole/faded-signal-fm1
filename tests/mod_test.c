@@ -27,7 +27,7 @@ int main(void)
     for (i = 0; i < 400u; i++) block();
     last = fs_sc_g[255];
     CHECK(last == ONE, "and lets go");
-    fs_mod.sc[0] = 4; fs_mod.sc[1] = 7; mod_apply(); block();   /* HEX ducks ALL: not itself */
+    fs_mod.sc[0] = M_HEX; fs_mod.sc[1] = 7; mod_apply(); block();   /* HEX ducks ALL: not itself */
     CHECK(fs_sc_mask == (0x1Fu & ~0x02u), "a synth source: not itself");
     fs_mod.sc[2] = 0; mod_apply(); block();
     CHECK(fs_sc_mask == 0u, "AMOUNT 0: off");
