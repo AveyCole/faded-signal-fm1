@@ -2050,14 +2050,14 @@ static void app_main(void)
             if (rel & (1u << BTN_SEQ)) cs_held = 0;
             if (rel & (1u << BTN_ARP)) ca_held = 0;
             if ((b & (1u << BTN_GLO)) && (b & (1u << BTN_EDIT))) chord = 1;   /* both at once */
-            else if ((b & (1u << BTN_EDIT)) && cg_held && fm1_ms - cg_t < 500u) chord = 1;   /* GLO held, EDIT now */
-            else if ((b & (1u << BTN_GLO)) && ce_held && fm1_ms - ce_t < 500u) chord = 1;   /* EDIT held, GLO now */
+            else if ((b & (1u << BTN_EDIT)) && cg_held) chord = 1;   /* (3.4.5) GLO held, EDIT now — no time limit: a held modifier is a chord whenever the second button lands */
+            else if ((b & (1u << BTN_GLO)) && ce_held) chord = 1;   /* EDIT held, GLO now */
             if ((b & (1u << BTN_GLO)) && (b & (1u << BTN_SEQ))) fill = 1;   /* (3.4) both at once */
-            else if ((b & (1u << BTN_SEQ)) && cg_held && fm1_ms - cg_t < 500u) fill = 1;   /* GLO held, SEQ now */
-            else if ((b & (1u << BTN_GLO)) && cs_held && fm1_ms - cs_t < 500u) fill = 1;   /* SEQ held, GLO now */
+            else if ((b & (1u << BTN_SEQ)) && cg_held) fill = 1;   /* (3.4.5) GLO held, SEQ now — no time limit */
+            else if ((b & (1u << BTN_GLO)) && cs_held) fill = 1;   /* SEQ held, GLO now */
             if ((b & (1u << BTN_GLO)) && (b & (1u << BTN_ARP))) nr = 1;   /* (3.4) both at once */
-            else if ((b & (1u << BTN_ARP)) && cg_held && fm1_ms - cg_t < 500u) nr = 1;   /* GLO held, ARP now */
-            else if ((b & (1u << BTN_GLO)) && ca_held && fm1_ms - ca_t < 500u) nr = 1;   /* ARP held, GLO now */
+            else if ((b & (1u << BTN_ARP)) && cg_held) nr = 1;   /* (3.4.5) GLO held, ARP now — no time limit */
+            else if ((b & (1u << BTN_GLO)) && ca_held) nr = 1;   /* ARP held, GLO now */
             if (chord) {
                 if (!(b & (1u << BTN_GLO)) && cg_held) { page = cg_page; gn_intro = 0; }   /* (GLO already acted: back to where it was) */
                 if (!(b & (1u << BTN_EDIT)) && ce_held) page = ce_page;   /* (EDIT already acted: back to where it was) */

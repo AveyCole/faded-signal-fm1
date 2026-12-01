@@ -911,7 +911,8 @@ static void g_sched(uint32_t t, uint32_t st, uint32_t loop, int32_t at, int32_t 
     if (!g_on(t, st) || (fs_g.mute >> t & 1u) || (!g_fill && !g_chance(t, st, loop))) return;   /* (3.4) FILL: every step fires */
     if (fs_g.hum[t]) at += (int32_t)((fs_xr() % (uint32_t)(fs_g.hum[t] + 1u)) * (uint32_t)L / 508u);   /* (3.3) HUMANIZE: a fresh late push, up to a quarter step (L / 4 at 127) */
     r = fs_stx.rat[t][st] < 2u ? 1u : fs_stx.rat[t][st];
-    if (g_fill && r < 4u) r++;   /* (3.4) FILL: one more ratchet hit a step */
+    if (g_fill && r < 4u && fs_render_raw <= 75u) r++;   /* (3.4.3) FILL: one more ratchet hit a step, unless the last block was already hot — the fill's burst plus USB recording overran it */
+    if (g_fill && t >= M_HEX && fs_render_raw > 85u) r = 1u;   /* (3.4.4) FILL: a synth track's ratchets are the priciest hits (FM/DX voices) — when the block is very hot, one hit a step, the drums carry the fill */
     for (k = 0; k < r; k++) g_push(t, st, at + (int32_t)k * L / (int32_t)r, r);
 }
 #ifdef DINGHY_HOST

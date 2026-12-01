@@ -18,7 +18,7 @@
 #ifndef FS_NV
 #define FS_NV 16u                               /* voices (8 until v2.8: the keys and HEX / CHORD / FM ran out); half on each core */
 #endif
-#define FS_NV_MIN 8u
+#define FS_NV_MIN 4u
 #ifdef DINGHY_HOST
 static uint32_t fs_steals;
 #endif
