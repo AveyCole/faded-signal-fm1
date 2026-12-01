@@ -60,6 +60,22 @@ int main(void)
         CHECK(fs_stx.nud[M_KICK][4] == 0, "QUANT: no nudge");
         fs_play = 0; rec_arm = 0;
     }
+    {   /* chord names: the keys' notes as held */
+        static const struct { uint8_t n[5], c; const char *want; } C[] = {
+            {{60, 64, 67}, 3, "CMAJ"}, {{62, 65, 69}, 3, "DM"}, {{59, 62, 65}, 3, "BDIM"}, {{57, 60, 64, 67}, 4, "AM7"},
+            {{53, 57, 60, 64}, 4, "FMAJ7"}, {{55, 59, 62, 65}, 4, "G7"}, {{50, 65, 69, 72, 76}, 5, "DM9"},
+            {{60, 62, 67}, 3, "CSUS2"}, {{60, 64}, 2, ""}};
+        char got[24];
+        uint32_t c;
+        for (c = 0; c < sizeof C / sizeof C[0]; c++) {
+            for (t = 0; t < 27u; t++) key_n[t] = 0;
+            for (s = 0; s < C[c].c; s++) { key_notes[s][0] = C[c].n[s]; key_n[s] = 1; }
+            got[0] = 0;
+            if (!chord_name(got)) got[0] = 0;
+            if (strcmp(got, C[c].want[0] == 'C' && !strcmp(C[c].want, "CMAJ") ? "C" : C[c].want)) { printf("FAIL chord %s: got %s\n", C[c].want, got); fails++; }
+        }
+        for (t = 0; t < 27u; t++) key_n[t] = 0;
+    }
     {   /* blob 3: v2.9's size, and v2.8's (no FMOD: the defaults) */
         uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod];
         CHECK(sizeof fs_mod == 16u, "FMOD: 16 bytes");

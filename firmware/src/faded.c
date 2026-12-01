@@ -715,6 +715,35 @@ static void key_up(uint32_t k)
     key_n[k] = 0;
 }
 
+/* (v2.9) the chord the keys hold, by name (three pitch classes or more): the lowest note the root, then its third,
+ * fifth, seventh and ninth. -> 0: not a chord */
+static int chord_name(char *s)
+{
+    uint32_t k, j, m = 0, lo = 128, r, n = 0;
+    const char *q;
+    for (k = 0; k < 27u; k++) for (j = 0; j < key_n[k]; j++) { m |= 1u << (key_notes[k][j] % 12u); if (key_notes[k][j] < lo) lo = key_notes[k][j]; }
+    for (k = 0; k < 12u; k++) n += m >> k & 1u;
+    if (n < 3u) return 0;
+    r = lo % 12u;
+    m = ((m >> r) | (m << (12u - r))) & 0xFFFu;  /* the intervals above the root */
+#define H(i) (m >> (i) & 1u)
+    {
+        uint32_t maj = H(4), min = H(3) && !maj, b5 = H(6) && !H(7), s5 = H(8) && !H(7), b7 = H(10), M7 = H(11), d7 = H(9) && min && b5 && !b7;
+        uint32_t nine = H(2) && (maj || min), b9 = H(1);
+        if (maj && s5) q = M7 ? "MAJ7#5" : b7 ? "7#5" : "AUG";
+        else if (maj) q = M7 ? (nine ? "MAJ9" : "MAJ7") : b7 ? (nine ? "9" : "7") : nine ? "ADD9" : "";
+        else if (min && b5) q = d7 ? "DIM7" : b7 ? "M7B5" : "DIM";
+        else if (min) q = M7 ? "MMAJ7" : b7 ? (nine ? "M9" : "M7") : nine ? "MADD9" : "M";
+        else if (H(5) && H(7)) q = b7 ? "7SUS4" : "SUS4";
+        else if (H(2) && H(7)) q = b7 ? "7SUS2" : "SUS2";
+        else return 0;
+        s = put(put(s, NOTE_NAME[r]), q);
+        if (b9) put(s, "B9");
+    }
+#undef H
+    return 1;
+}
+
 /* ---- the screen: the name, the key and scale, the page, the scope / the groove */
 #define C_BG    RGB(14, 16, 24)
 #define C_CREAM RGB(240, 228, 200)
@@ -1641,6 +1670,10 @@ static void app_main(void)
             }
         }
 
+        if (down && page != PG_GROOVE && page != PG_FX) {   /* (v2.9) a chord struck: its name, over the sound's */
+            char cn[24];
+            if (chord_name(cn)) say(cn, "");
+        }
         b = fm1_input_edges(&rel);               /* buttons pressed since the last call */
         if (page == PG_SONG) {                   /* SONGS: SAVE stores, SEL loads, GLO (or HOME) back */
             char s[16];
