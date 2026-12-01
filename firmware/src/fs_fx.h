@@ -140,7 +140,8 @@ static void fx_tick(int32_t *pl, int32_t *pr)
 {
     int32_t l = *pl, r = *pr, m, lp, bp;
     uint32_t i, on = fx_on, any = on;
-    fx_cap[cap_w] = sat16(((l + r) >> 1) >> 2);
+    uint32_t st_freeze = (on >> FX_STUTTER & 1u) || fx_mix[FX_STUTTER] > 0;   /* (3.5.3) while STUTTER holds, freeze the capture: the live mix would overwrite the slice it is repeating */
+    if (!st_freeze) fx_cap[cap_w] = sat16(((l + r) >> 1) >> 2);
     for (i = 0; i < FX_N; i++) {               /* the fades (6 ms) */
         if (on >> i & 1u) { if (fx_mix[i] < ONE) { fx_mix[i] += 248; if (fx_mix[i] > ONE) fx_mix[i] = ONE; } }
         else if (fx_mix[i] > 0) { fx_mix[i] -= 248; if (fx_mix[i] < 0) fx_mix[i] = 0; }
@@ -235,7 +236,7 @@ static void fx_tick(int32_t *pl, int32_t *pr)
     }
     fx_wash = fx_mix[FX_WASH];                  /* WASH: the master's reverb takes it (fs_audio) */
     if (fx_wash) { int32_t duck = ONE - mul16(fx_wash, 22938); l = mul16(l, duck); r = mul16(r, duck); }
-    cap_w = (cap_w + 1u) & (CAP_N - 1u);
+    if (!st_freeze) cap_w = (cap_w + 1u) & (CAP_N - 1u);
     (void)any;
     *pl = l; *pr = r;
 }

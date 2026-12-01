@@ -77,65 +77,65 @@ static uint32_t names_ext(const uint8_t *p, uint32_t n, uint8_t *o, uint32_t w);
 typedef struct { const char *name; uint8_t p[P_NPARAM]; uint8_t bpm, eng; } preset_t;   /* eng: 1 FM */
 static const preset_t PRESET[] = {
     /*                 wave det cut reso env att rel wob age spc sub chor sus dec */
-    {"FADED PAD",     {25, 70, 57, 19, 44, 70, 76, 70, 51, 76, 32, 108, 102, 75}, 84},
-    {"TAPE LEAD",     {76, 32, 64, 44, 57, 10, 44, 89, 44, 57, 38, 64, 89, 40}, 90},
-    {"HEXAGON BELLS", {127, 19, 76, 25, 70, 0, 70, 51, 38, 89, 13, 76, 0, 35}, 80},
-    {"SUNDAY ORGAN",  {108, 13, 70, 6, 13, 4, 25, 64, 64, 51, 64, 83, 127, 50}, 86},
-    {"BROKEN VHS",    {38, 89, 44, 57, 76, 25, 64, 127, 108, 70, 25, 127, 95, 60}, 76},
-    {"LOW SUN BASS",  {64, 25, 32, 51, 64, 0, 32, 38, 51, 19, 102, 25, 64, 20}, 88},
+    {"FADED PAD",     {25, 70, 57, 19, 44, 70, 76, 70, 51, 0, 32, 108, 102, 75}, 84},
+    {"TAPE LEAD",     {76, 32, 64, 44, 57, 10, 44, 89, 44, 0, 38, 64, 89, 40}, 90},
+    {"HEXAGON BELLS", {127, 19, 76, 25, 70, 0, 70, 51, 38, 0, 13, 76, 0, 35}, 80},
+    {"SUNDAY ORGAN",  {108, 13, 70, 6, 13, 4, 25, 64, 64, 0, 64, 83, 127, 50}, 86},
+    {"BROKEN VHS",    {38, 89, 44, 57, 76, 25, 64, 127, 108, 0, 25, 127, 95, 60}, 76},
+    {"LOW SUN BASS",  {64, 25, 32, 51, 64, 0, 32, 38, 51, 0, 102, 25, 64, 20}, 88},
     /* (the FM-1's own) */
-    {"GLASS KEYS",    {110, 10, 80, 30, 60, 0, 40, 30, 20, 60, 0, 60, 20, 25}, 88},
-    {"WARM STRINGS",  {10, 95, 60, 15, 30, 85, 80, 60, 40, 80, 20, 120, 110, 70}, 88},
-    {"NIGHT DRIVE",   {40, 30, 50, 70, 90, 0, 30, 40, 30, 50, 40, 50, 0, 15}, 88},
-    {"SUB BOOM",      {0, 10, 25, 30, 40, 0, 20, 20, 30, 10, 127, 0, 100, 40}, 88},
-    {"CASSETTE CHOIR", {60, 60, 55, 20, 25, 90, 90, 100, 90, 90, 30, 127, 110, 80}, 88},
-    {"DUSTY RHODES",  {100, 20, 55, 15, 50, 2, 55, 50, 70, 50, 40, 70, 30, 45}, 88},
-    {"SQUARE LEAD",   {127, 40, 70, 50, 40, 5, 35, 40, 30, 45, 30, 40, 100, 40}, 88},
-    {"MOON PAD",      {30, 80, 40, 40, 60, 110, 110, 90, 60, 120, 40, 110, 120, 90}, 88},
-    {"BIT BASS",      {80, 10, 40, 60, 70, 0, 20, 10, 127, 10, 90, 0, 90, 25}, 88},
-    {"SUNSET PLUCK",  {20, 50, 60, 45, 100, 0, 45, 50, 40, 70, 10, 80, 0, 20}, 88},
+    {"GLASS KEYS",    {110, 10, 80, 30, 60, 0, 40, 30, 20, 0, 0, 60, 20, 25}, 88},
+    {"WARM STRINGS",  {10, 95, 60, 15, 30, 85, 80, 60, 40, 0, 20, 120, 110, 70}, 88},
+    {"NIGHT DRIVE",   {40, 30, 50, 70, 90, 0, 30, 40, 30, 0, 40, 50, 0, 15}, 88},
+    {"SUB BOOM",      {0, 10, 25, 30, 40, 0, 20, 20, 30, 0, 127, 0, 100, 40}, 88},
+    {"CASSETTE CHOIR", {60, 60, 55, 20, 25, 90, 90, 100, 90, 0, 30, 127, 110, 80}, 88},
+    {"DUSTY RHODES",  {100, 20, 55, 15, 50, 2, 55, 50, 70, 0, 40, 70, 30, 45}, 88},
+    {"SQUARE LEAD",   {127, 40, 70, 50, 40, 5, 35, 40, 30, 0, 30, 40, 100, 40}, 88},
+    {"MOON PAD",      {30, 80, 40, 40, 60, 110, 110, 90, 60, 0, 40, 110, 120, 90}, 88},
+    {"BIT BASS",      {80, 10, 40, 60, 70, 0, 20, 10, 127, 0, 90, 0, 90, 25}, 88},
+    {"SUNSET PLUCK",  {20, 50, 60, 45, 100, 0, 45, 50, 40, 0, 10, 80, 0, 20}, 88},
     /* the FM engine (WAVE: the ratio; ENV: the index) */
     /*                 ratio det cut reso fm att rel wob age spc sub chor sus dec */
-    {"FM BELLS",      {75, 35, 120, 5, 70, 0, 95, 40, 35, 80, 0, 70, 0, 90}, 82, 1},
-    {"FM DUSTY EPIANO",  {11, 40, 95, 10, 55, 2, 55, 55, 55, 45, 20, 90, 40, 70}, 86, 1},
-    {"FM GLASS",      {37, 25, 120, 0, 45, 30, 90, 45, 30, 90, 0, 100, 90, 60}, 80, 1},
-    {"FM BASS",       {11, 15, 70, 30, 85, 0, 25, 20, 40, 20, 70, 20, 50, 35}, 92, 1},
-    {"FM TINE ORGAN",    {32, 50, 100, 5, 30, 5, 40, 75, 50, 55, 45, 110, 115, 60}, 84, 1},
-    {"FM MUSIC BOX", {101, 30, 115, 0, 60, 0, 70, 90, 70, 75, 0, 60, 0, 55}, 78, 1},
+    {"FM BELLS",      {75, 35, 120, 5, 70, 0, 95, 40, 35, 0, 0, 70, 0, 90}, 82, 1},
+    {"FM DUSTY EPIANO",  {11, 40, 95, 10, 55, 2, 55, 55, 55, 0, 20, 90, 40, 70}, 86, 1},
+    {"FM GLASS",      {37, 25, 120, 0, 45, 30, 90, 45, 30, 0, 0, 100, 90, 60}, 80, 1},
+    {"FM BASS",       {11, 15, 70, 30, 85, 0, 25, 20, 40, 0, 70, 20, 50, 35}, 92, 1},
+    {"FM TINE ORGAN",    {32, 50, 100, 5, 30, 5, 40, 75, 50, 0, 45, 110, 115, 60}, 84, 1},
+    {"FM MUSIC BOX", {101, 30, 115, 0, 60, 0, 70, 90, 70, 0, 0, 60, 0, 55}, 78, 1},
     /* more of the FM engine's own (two operators: the classic two-op sounds) */
     /*                 ratio det cut reso fm att rel wob age spc sub chor sus dec */
-    {"FM MARIMBA",    {80, 15, 110, 0, 60, 0, 40, 30, 30, 50, 10, 40, 0, 30}, 90, 1},
-    {"FM BRASS",      {16, 45, 100, 10, 90, 25, 45, 50, 40, 50, 20, 70, 110, 60}, 88, 1},
-    {"FM CLAV",       {59, 20, 115, 15, 100, 0, 25, 30, 40, 40, 10, 50, 0, 25}, 96, 1},
-    {"FM TUBULAR BELL",  {70, 25, 120, 0, 80, 0, 110, 35, 30, 90, 0, 60, 0, 115}, 76, 1},
-    {"FM SLAP BASS",  {16, 10, 80, 25, 110, 0, 30, 20, 40, 20, 60, 20, 40, 30}, 94, 1},
-    {"FM KALIMBA",    {112, 20, 115, 0, 50, 0, 50, 40, 40, 70, 0, 60, 0, 35}, 86, 1},
-    {"FM FLUTE",      {16, 30, 100, 5, 25, 35, 50, 70, 40, 70, 10, 80, 120, 70}, 82, 1},
-    {"FM DREAM PAD",  {37, 70, 105, 10, 50, 90, 100, 70, 50, 110, 20, 110, 120, 90}, 78, 1},
-    {"FM METAL PLUCK",   {123, 25, 120, 5, 95, 0, 40, 30, 50, 60, 0, 50, 0, 30}, 92, 1},
-    {"FM HARP",       {37, 35, 115, 0, 55, 0, 80, 40, 30, 80, 0, 70, 0, 70}, 84, 1},
+    {"FM MARIMBA",    {80, 15, 110, 0, 60, 0, 40, 30, 30, 0, 10, 40, 0, 30}, 90, 1},
+    {"FM BRASS",      {16, 45, 100, 10, 90, 25, 45, 50, 40, 0, 20, 70, 110, 60}, 88, 1},
+    {"FM CLAV",       {59, 20, 115, 15, 100, 0, 25, 30, 40, 0, 10, 50, 0, 25}, 96, 1},
+    {"FM TUBULAR BELL",  {70, 25, 120, 0, 80, 0, 110, 35, 30, 0, 0, 60, 0, 115}, 76, 1},
+    {"FM SLAP BASS",  {16, 10, 80, 25, 110, 0, 30, 20, 40, 0, 60, 20, 40, 30}, 94, 1},
+    {"FM KALIMBA",    {112, 20, 115, 0, 50, 0, 50, 40, 40, 0, 0, 60, 0, 35}, 86, 1},
+    {"FM FLUTE",      {16, 30, 100, 5, 25, 35, 50, 70, 40, 0, 10, 80, 120, 70}, 82, 1},
+    {"FM DREAM PAD",  {37, 70, 105, 10, 50, 90, 100, 70, 50, 0, 20, 110, 120, 90}, 78, 1},
+    {"FM METAL PLUCK",   {123, 25, 120, 5, 95, 0, 40, 30, 50, 0, 0, 50, 0, 30}, 92, 1},
+    {"FM HARP",       {37, 35, 115, 0, 55, 0, 80, 40, 30, 0, 0, 70, 0, 70}, 84, 1},
     /* (3.4.6) the DX presets are gone: the six-operator DX engine pushed the CPU over 90% with
      * only a few tracks, so the 32 Legowelt DX7 patches (indices 32..63) were removed. Old songs
      * that used one remap to preset 0; later presets shift down by 32 (see dx_index). */
     /* (v2.9) more of the base sounds: added at the end only, so saved places keep their sounds */
     /*                 wave det cut reso env att rel wob age spc sub chor sus dec */
-    {"VHS STRINGS",   {15, 85, 52, 12, 22, 95, 95, 85, 75, 85, 15, 120, 115, 80}, 82},
-    {"ACID TAPE",     {0, 8, 30, 105, 115, 0, 22, 20, 45, 30, 40, 0, 10, 22}, 120},
-    {"POLY BRASS",    {35, 55, 45, 25, 80, 12, 40, 40, 40, 55, 20, 70, 95, 45}, 92},
-    {"HAZE PAD",      {50, 100, 35, 30, 35, 120, 120, 110, 85, 110, 30, 127, 120, 95}, 76},
-    {"WOBBLE BASS",   {90, 20, 28, 80, 95, 0, 25, 30, 55, 15, 110, 10, 70, 30}, 86},
-    {"MELLOW KEYS",   {70, 25, 48, 10, 40, 3, 50, 45, 60, 55, 25, 85, 40, 55}, 84},
-    {"THIN SYNC LEAD", {120, 60, 85, 60, 70, 2, 30, 35, 25, 50, 0, 30, 100, 35}, 96},
-    {"DEEP SUB",      {0, 0, 18, 10, 20, 2, 30, 10, 20, 5, 127, 0, 110, 50}, 84},
-    {"CHIME DUST",    {110, 45, 95, 35, 85, 0, 75, 60, 80, 100, 0, 90, 0, 40}, 78},
-    {"ORGAN DRIFT",   {100, 35, 62, 8, 10, 6, 30, 95, 70, 65, 70, 100, 127, 50}, 82},
-    {"WARM PLUCK",    {45, 30, 40, 40, 95, 0, 35, 35, 45, 60, 30, 60, 0, 18}, 90},
-    {"SLOW SWEEP",    {25, 75, 20, 70, 110, 100, 100, 70, 50, 90, 20, 110, 110, 120}, 80},
+    {"VHS STRINGS",   {15, 85, 52, 12, 22, 95, 95, 85, 75, 0, 15, 120, 115, 80}, 82},
+    {"ACID TAPE",     {0, 8, 30, 105, 115, 0, 22, 20, 45, 0, 40, 0, 10, 22}, 120},
+    {"POLY BRASS",    {35, 55, 45, 25, 80, 12, 40, 40, 40, 0, 20, 70, 95, 45}, 92},
+    {"HAZE PAD",      {50, 100, 35, 30, 35, 120, 120, 110, 85, 0, 30, 127, 120, 95}, 76},
+    {"WOBBLE BASS",   {90, 20, 28, 80, 95, 0, 25, 30, 55, 0, 110, 10, 70, 30}, 86},
+    {"MELLOW KEYS",   {70, 25, 48, 10, 40, 3, 50, 45, 60, 0, 25, 85, 40, 55}, 84},
+    {"THIN SYNC LEAD", {120, 60, 85, 60, 70, 2, 30, 35, 25, 0, 0, 30, 100, 35}, 96},
+    {"DEEP SUB",      {0, 0, 18, 10, 20, 2, 30, 10, 20, 0, 127, 0, 110, 50}, 84},
+    {"CHIME DUST",    {110, 45, 95, 35, 85, 0, 75, 60, 80, 0, 0, 90, 0, 40}, 78},
+    {"ORGAN DRIFT",   {100, 35, 62, 8, 10, 6, 30, 95, 70, 0, 70, 100, 127, 50}, 82},
+    {"WARM PLUCK",    {45, 30, 40, 40, 95, 0, 35, 35, 45, 0, 30, 60, 0, 18}, 90},
+    {"SLOW SWEEP",    {25, 75, 20, 70, 110, 100, 100, 70, 50, 0, 20, 110, 110, 120}, 80},
     /*                 ratio det cut reso fm att rel wob age spc sub chor sus dec */
-    {"FM WOOD",       {32, 20, 100, 0, 50, 0, 40, 30, 40, 40, 10, 40, 0, 30}, 90, 1},
-    {"FM PERC CLAV",  {101, 15, 110, 15, 75, 0, 25, 25, 30, 30, 0, 30, 30, 20}, 96, 1},
-    {"FM SOFT PAD",   {11, 60, 80, 5, 30, 90, 100, 70, 50, 100, 20, 120, 115, 90}, 76, 1},
-    {"FM STEEL",      {54, 35, 120, 5, 65, 0, 80, 40, 30, 70, 0, 60, 0, 60}, 84, 1},
+    {"FM WOOD",       {32, 20, 100, 0, 50, 0, 40, 30, 40, 0, 10, 40, 0, 30}, 90, 1},
+    {"FM PERC CLAV",  {101, 15, 110, 15, 75, 0, 25, 25, 30, 0, 0, 30, 30, 20}, 96, 1},
+    {"FM SOFT PAD",   {11, 60, 80, 5, 30, 90, 100, 70, 50, 0, 20, 120, 115, 90}, 76, 1},
+    {"FM STEEL",      {54, 35, 120, 5, 65, 0, 80, 40, 30, 0, 0, 60, 0, 60}, 84, 1},
     /* (3.4.7) more of the FM engine's own: twelve new two-operator sounds */
     {"FM VIBES",      {43, 20, 110, 10, 60, 0, 70, 30, 40, 0, 0, 80, 20, 70}, 88, 1},
     {"FM GLOCK",      {96, 10, 115, 0, 65, 0, 40, 20, 20, 0, 0, 60, 0, 45}, 96, 1},
@@ -149,6 +149,19 @@ static const preset_t PRESET[] = {
     {"FM SPARKLE",    {75, 15, 120, 5, 70, 0, 55, 35, 30, 0, 0, 70, 10, 55}, 92, 1},
     {"FM DRONE",      {16, 40, 70, 20, 40, 60, 30, 70, 60, 0, 0, 110, 60, 90}, 72, 1},
     {"FM TICK",       {64, 5, 115, 10, 68, 0, 15, 0, 15, 0, 0, 40, 0, 15}, 100, 1},
+    /* (3.5.2) FM3, one carrier with two modulators in parallel — no detuned pair, so no beating; WOBBLE 0 so the tape doesn't wobble */
+    {"FM3 GLASS PAD", {43, 25, 95, 8, 45, 30, 35, 0, 45, 0, 70, 100, 40, 70}, 78, 3},
+    {"FM3 BELL TOWER", {75, 10, 105, 0, 50, 0, 50, 0, 30, 0, 0, 80, 0, 100}, 82, 3},
+    {"FM3 VELVET",    {27, 30, 90, 12, 42, 20, 40, 0, 40, 0, 70, 90, 50, 60}, 84, 3},
+    {"FM3 CRYSTAL",   {96, 5, 105, 0, 55, 0, 35, 0, 25, 0, 0, 70, 0, 55}, 90, 3},
+    {"FM3 DEEP BASS", {11, 15, 65, 30, 58, 0, 25, 0, 25, 0, 80, 25, 40, 35}, 92, 3},
+    {"FM3 SHIMMER",   {54, 20, 100, 5, 48, 30, 40, 0, 50, 0, 70, 110, 50, 70}, 80, 3},
+    {"FM3 HOLLOW",    {32, 25, 80, 18, 38, 5, 35, 0, 35, 0, 60, 60, 40, 55}, 86, 3},
+    {"FM3 BRIGHT LEAD", {64, 20, 100, 10, 58, 0, 35, 0, 30, 0, 0, 75, 50, 50}, 94, 3},
+    {"FM3 MELLOW",    {16, 35, 85, 10, 38, 20, 40, 0, 45, 0, 70, 90, 50, 60}, 84, 3},
+    {"FM3 STRINGS",   {22, 40, 80, 15, 34, 40, 40, 0, 55, 0, 70, 110, 50, 80}, 76, 3},
+    {"FM3 PLUCK",     {86, 10, 100, 8, 52, 0, 25, 0, 30, 0, 0, 55, 20, 40}, 96, 3},
+    {"FM3 DREAM",     {37, 30, 95, 10, 42, 40, 40, 0, 55, 0, 70, 105, 50, 80}, 74, 3},
     /* (3.4.9) the CHIP engine (8-bit GBA squares, WAVE the duty cycle): twelve sounds, all dry (SPACE 0) */
     {"CHIP LEAD",     {80, 15, 110, 10, 40, 0, 45, 20, 30, 0, 0, 50, 60, 45}, 96, 4},
     {"CHIP BASS",     {48, 10, 70, 15, 30, 0, 30, 0, 20, 0, 90, 20, 50, 30}, 92, 4},
@@ -270,6 +283,28 @@ static char *put_u(char *p, uint32_t v);
  * after the sounds: a blob 1 of v2.7's size still loads (no names: USER n, SONG n) */
 #define NAME_N 12u
 static char uname[NUSER][NAME_N], sname[8][NAME_N];
+/* (3.5.8) the user's chord maps: custom "scales" built on the flasher's chord-map page. A bank of 8; each is a base
+ * scale + root for the white keys and one chord per KEY (all 27, white and black): the chord's root pitch class and
+ * its type (0..16 the fixed voicings, 17 = IN KEY: the scale's own chord, the unassigned default). In this mode the
+ * whole keyboard is chords. Blob 1, after the names. */
+#define NCHORDMAP 8u
+#define NMAPKEY 27u
+#define CHORDMAP_MAGIC 0x504D4843u               /* "CHMP" */
+#define CHORDMAP_INKEY 17u
+typedef struct { char name[NAME_N]; uint8_t scale, root, key_root[NMAPKEY], key_type[NMAPKEY]; } chordmap_t;
+static struct { uint32_t magic; chordmap_t map[NCHORDMAP]; } chordbank;
+static void chordbank_default(void)
+{
+    uint32_t i, k;
+    chordbank.magic = CHORDMAP_MAGIC;
+    for (i = 0; i < NCHORDMAP; i++) {
+        memset(chordbank.map[i].name, 0, NAME_N);
+        chordbank.map[i].scale = 0; chordbank.map[i].root = 2;
+        for (k = 0; k < NMAPKEY; k++) { chordbank.map[i].key_root[k] = 0; chordbank.map[i].key_type[k] = CHORDMAP_INKEY; }
+    }
+}
+static int is_chordmap(uint32_t s) { return s >= NSCALE && s < NSCALE + NCHORDMAP; }
+static chordmap_t *cur_chordmap(void) { return is_chordmap(set.scale) ? &chordbank.map[set.scale - NSCALE] : 0; }
 static char *put_named(char *s, const char *nm, const char *dflt, uint32_t n)
 {
     uint32_t k;
@@ -420,7 +455,7 @@ static void set_check(void)
 {
     uint32_t k;
     if (set.preset >= nsounds()) set.preset = 0;
-    if (set.scale >= NSCALE) set.scale = 0;
+    if (set.scale >= NSCALE + NCHORDMAP) set.scale = 0;   /* (3.5.7) the built-in scales, then the user's chord maps */
     if (set.root > 11u) set.root = 2;
     if (set.oct < 1u || set.oct > 6u) set.oct = 3;
     set.mode &= 1u; set.arp &= 1u;
@@ -698,11 +733,17 @@ static void fs_midi_thru(int src, uint8_t st, uint8_t d1, uint8_t d2)   /* THRU:
 static void set_load(void)
 {
     g_uk_check();                               /* the user's sample kit, if one is in the flash */
-    {   /* blob 1: the user's sounds, (v2.8) then their names and the songs' */
-        static uint8_t b1[sizeof user + sizeof uname + sizeof sname];
-        memset(uname, 0, sizeof uname); memset(sname, 0, sizeof sname);
+    {   /* blob 1: the user's sounds, (v2.8) then their names and the songs', (3.5.7) then the chord maps.
+         * (3.5.8) b1/b1o are stack, not static: they are only read at boot and the chordbank grew the bank past RAM. */
+        uint8_t b1[sizeof user + sizeof uname + sizeof sname + sizeof chordbank];
+        uint8_t b1o[sizeof user + sizeof uname + sizeof sname];
+        memset(uname, 0, sizeof uname); memset(sname, 0, sizeof sname); chordbank_default();
         if (!blob_load(1, b1, sizeof b1)) {
             memcpy(&user, b1, sizeof user); memcpy(uname, b1 + sizeof user, sizeof uname); memcpy(sname, b1 + sizeof user + sizeof uname, sizeof sname);
+            memcpy(&chordbank, b1 + sizeof user + sizeof uname + sizeof sname, sizeof chordbank);
+            if (chordbank.magic != CHORDMAP_MAGIC) chordbank_default();
+        } else if (!blob_load(1, b1o, sizeof b1o)) {
+            memcpy(&user, b1o, sizeof user); memcpy(uname, b1o + sizeof user, sizeof uname); memcpy(sname, b1o + sizeof user + sizeof uname, sizeof sname);
         } else if (blob_load(1, &user, sizeof user)) user.ver = 0;
         names_clean();
     }
@@ -718,6 +759,7 @@ static void set_load(void)
         eng.glide = 0;   /* (3.4.1) the keys' GLIDE defaults to off: a stale blob left it on */
         if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
     }
+    eng.glide = 0;   /* (3.5.4) the keys' GLIDE is off on boot, whatever the blob holds: it comes on only when the knob turns it on */
     fs_keys_glide = eng.glide;               /* (3.2) the keys' GLIDE, into the audio */
     /* the groove: blob 0 ((3.2) v3.1's: 9 tracks, v2.0 .. v2.8's: 7 tracks, v1.9's: 6, converted) */
     if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) {
@@ -786,30 +828,46 @@ static void set_load(void)
     preset_refind();
     pat_bank_load();
 }
+/* (3.5.7) the scale and key the device actually plays in: a chord map's base scale and root, else the scale and key */
+static const scale_t *eff_scale(void) { chordmap_t *m = cur_chordmap(); return m ? &SCALE[m->scale % NSCALE] : &SCALE[set.scale % NSCALE]; }
+static uint32_t eff_root(void) { chordmap_t *m = cur_chordmap(); return m ? m->root : set.root; }
+static const char *scale_name(void)   /* the scale's name, or a chord map's name (its base scale when unnamed) */
+{
+    chordmap_t *m = cur_chordmap();
+    static char buf[NAME_N + 1];
+    uint32_t k;
+    if (!m) return SCALE[set.scale % NSCALE].name;
+    if (m->name[0]) { for (k = 0; k < NAME_N && m->name[k]; k++) buf[k] = m->name[k]; buf[k] = 0; return buf; }
+    return SCALE[m->scale % NSCALE].name;
+}
 static void set_apply(void)                      /* the settings into the sound */
 {
     uint32_t k;
+    const scale_t *es;
+    uint32_t er;
     for (k = 0; k < P_NPARAM; k++) fs_p[k] = set.p[k];
     fs_eng = eng.live < FS_NENG ? eng.live : 0u;
     g_tempo_apply();   /* (3.4) the loaded pattern's own tempo, or the global one */
     midi_ch = set.ch;
     midi_och = fs_midi.och;
     fs_live_amp = (int32_t)(set.live * set.live) * 4 * 127 / 100;   /* (100 = unity, a square law) */
-    fs_dia_root = set.root;                      /* CHORD's IN KEY: the key and the scale */
-    for (k = 0; k < SCALE[set.scale].n; k++) fs_dia_iv[k] = SCALE[set.scale].iv[k];
-    fs_dia_n = SCALE[set.scale].n;
-    gn_home_root = set.root; gn_home_mask = 0;   /* (v2.9) the Genie's HOME scale: this one */
-    for (k = 0; k < SCALE[set.scale].n; k++) gn_home_mask |= 1u << SCALE[set.scale].iv[k];
+    es = eff_scale(); er = eff_root();   /* (3.5.7) a chord map: its base scale and root, else the scale and key */
+    fs_dia_root = er;                      /* CHORD's IN KEY: the key and the scale */
+    for (k = 0; k < es->n; k++) fs_dia_iv[k] = es->iv[k];
+    fs_dia_n = es->n;
+    gn_home_root = er; gn_home_mask = 0;   /* (v2.9) the Genie's HOME scale: this one */
+    for (k = 0; k < es->n; k++) gn_home_mask |= 1u << es->iv[k];
     mod_apply();
 }
 
 /* ---- the keys */
 static int32_t degree_note(int32_t d)            /* the 3DS app's degreeNote */
 {
-    const scale_t *s = &SCALE[set.scale];
-    int32_t o = d / s->n, r = d % s->n;
-    if (r < 0) { r += s->n; o--; }
-    return 12 * ((int32_t)set.oct + 1) + set.root + s->iv[r] + 12 * o;
+    const scale_t *s = eff_scale();   /* (3.5.7) a chord map: its base scale, else the scale */
+    uint32_t r = eff_root();
+    int32_t o = d / s->n, r2 = d % s->n;
+    if (r2 < 0) { r2 += s->n; o--; }
+    return 12 * ((int32_t)set.oct + 1) + (int32_t)r + s->iv[r2] + 12 * o;
 }
 /* key k (F3 .. G5) -> its white key's index (a black key: the white one left of it) */
 static const uint8_t WHITE_OF[27] = {0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 9, 9, 10, 11, 11, 12, 12, 13, 14, 14, 15};
@@ -845,7 +903,21 @@ static void key_down(uint32_t k)
 {
     uint32_t j;
     key_n[k] = 0;
-    if (set.mode) {                              /* CHROM */
+    if (cur_chordmap()) {   /* (3.5.8) a chord map: the whole keyboard is chords */
+        int32_t d = WHITE_OF[k], c[5], i;
+        chordmap_t *m = cur_chordmap();
+        if (m->key_type[k] < FS_NCHORD) {   /* an assigned chord: the root in the key's octave + the type's notes, low root */
+            int32_t anchor = degree_note(d);
+            int32_t root = 12 * (anchor / 12) + m->key_root[k];
+            uint32_t ty = m->key_type[k];
+            c[0] = root - 12;
+            for (i = 0; i < 4; i++) c[1 + i] = root + FS_CHORDS[ty][i];
+        } else {   /* unassigned: the scale's chord on the key's degree, 1-3-5-7-9, low root */
+            c[0] = degree_note(d) - 12; c[1] = degree_note(d + 2); c[2] = degree_note(d + 4);
+            c[3] = degree_note(d + 6); c[4] = degree_note(d + 8);
+        }
+        for (i = 0; i < 5; i++) if (c[i] >= 0 && c[i] < 128) key_notes[k][key_n[k]++] = (uint8_t)c[i];
+    } else if (set.mode) {                              /* CHROM */
         int32_t n = 53 + 12 * ((int32_t)set.oct - 3) + (int32_t)k;
         if (n >= 0 && n < 128) key_notes[k][key_n[k]++] = (uint8_t)n;
     } else if (!black_key(k)) {                  /* a white key: a degree */
@@ -960,7 +1032,7 @@ static void draw_name(uint32_t page)
 static void draw_info(void)
 {
     char s[48], *p = s;
-    p = put(p, NOTE_NAME[set.root]); p = put(p, " "); p = put(p, SCALE[set.scale].name);
+    p = put(p, NOTE_NAME[eff_root()]); p = put(p, " "); p = put(p, scale_name());   /* (3.5.7) a chord map: its name */
     p = put(p, "  OCT "); p = put_u(p, set.oct);
     p = put(p, set.mode ? "  CHROM" : "  SCALE");
     if (set.arp) p = put(p, "  ARP");
@@ -1137,7 +1209,7 @@ static void draw_home(void)
     cv_begin(240, 48, C_BG);
     for (c = 0; c < 3u; c++) {                   /* roomy; then tight; then without the tempo */
         const char *g = c ? " " : "  ";
-        p = put(s, NOTE_NAME[set.root]); p = put(p, " "); p = put(p, SCALE[set.scale].name);
+        p = put(s, NOTE_NAME[eff_root()]); p = put(p, " "); p = put(p, scale_name());   /* (3.5.7) a chord map: its name */
         p = put_u(put(put(p, g), "OCT "), set.oct);
         if (c < 2u) { p = put_u(put(p, g), set.bpm); p = put(p, " BPM"); }
         if (set.mode) p = put(put(p, g), "CHROM");
@@ -1804,6 +1876,24 @@ static int song_save(uint32_t i)
     song_used |= 1u << i;
     return 0;
 }
+static int song_delete(uint32_t i)             /* (3.5.6) erase the slot: no header is written, so it reads as empty */
+{
+    if (i >= NSONG) return -1;
+    if (slot_wbegin(i)) return -1;
+    song_used &= ~(1u << i);
+    return 0;
+}
+static void song_blank(void)                     /* (3.5.7) a blank song slot loads as a blank pattern: no steps, no locks, one pattern */
+{
+    uint32_t t, k;
+    fs_groove_default();   /* the default sounds and track settings */
+    for (t = 0; t < G_NT; t++) for (k = 0; k < 4u; k++) fs_g.steps[t][k] = 0;   /* ... with no steps on any track */
+    memset(fs_lk, 0, sizeof fs_lk);
+    fs_stx_clear();
+    g_sends_default(&fs_g, set.p[P_SPACE]);
+    pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_loops = 0;
+    pat_store(0);   /* the blank pattern is pattern A */
+}
 static uint32_t sr_i, sr_off, sr_n, sr_len;
 static int sr_src(void)
 {
@@ -1820,7 +1910,7 @@ static int sr_src(void)
     song4_hdr_t h;
     fs_lane_v3_t l7;
     int v = song_read(i);
-    if (!v) return -1;
+    if (!v) return -1;                            /* (diag) no valid song in the slot: bad magic or size */
     pat_lock = 1;                                /* (no pattern change from the ISR meanwhile) */
     if (v >= 3) {
         uint8_t *d[NPAT]; uint32_t len[NPAT], k;
@@ -1829,18 +1919,18 @@ static int sr_src(void)
         if (v == 3) {                            /* (v2.6 .. v2.8: 7 tracks, each pattern widened) */
             song3_hdr_t h3;
             d[0] = (uint8_t *)&h3; len[0] = sizeof h3; uk_to(d, len, 1);
-            if (uk_run()) { pat_lock = 0; return -1; }
+            if (uk_run()) { pat_lock = 0; return -2; }   /* (diag) the header's RLE unpack failed */
             memcpy(h.setb, h3.setb, sizeof h.setb); memcpy(h.engb, h3.engb, sizeof h.engb); h.p = h3.p;
             memcpy(&l7, h3.laneb, sizeof l7);
         } else {
             d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
-            if (uk_run()) { pat_lock = 0; return -1; }
+            if (uk_run()) { pat_lock = 0; return -2; }   /* (diag) the header's RLE unpack failed */
         }
-        if (h.p.cur >= NPAT || !(h.p.used >> h.p.cur & 1u) || h.p.chain >= NPAT || h.p.rep < 1u || h.p.rep > 8u) { pat_lock = 0; return -1; }
+        if (h.p.cur >= NPAT || !(h.p.used >> h.p.cur & 1u) || h.p.chain >= NPAT || h.p.rep < 1u || h.p.rep > 8u) { pat_lock = 0; return -3; }   /* (diag) the header's cur/used/chain/rep are out of range */
         if (v == 3) {
             for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) {
                 d[0] = (uint8_t *)&pat[k]; len[0] = PAT7_SIZE; uk_to(d, len, 1);
-                if (uk_run()) { pat_lock = 0; return -1; }
+                if (uk_run()) { pat_lock = 0; return -5; }   /* (diag) a pattern's RLE unpack failed */
                 pat_from7(&pat[k]);
             }
         } else {
@@ -1852,7 +1942,7 @@ static int sr_src(void)
             uint32_t save_pos = sr_off - ss_n + sr_n, psz = 0, lit = 0;
             for (;;) {
                 int c = uk_src();
-                if (c < 0) { pat_lock = 0; return -1; }
+                if (c < 0) { pat_lock = 0; return -6; }   /* (diag) the stream ran out while reading the version byte */
                 if (lit) { vb = (uint8_t)c; break; }
                 if (c < 128) { lit = (uint32_t)c + 1u; continue; }
                 vb = 0; break;   /* (a zero run: the byte is 0, no version 0 exists) */
@@ -1863,10 +1953,29 @@ static int sr_src(void)
             else if (vb == 6u) psz = PAT6_SIZE;
             else if (vb == 5u) psz = PAT5_SIZE;
             else if (vb == 4u) psz = PAT4_SIZE;
-            else { pat_lock = 0; return -1; }
+            else { pat_lock = 0; return -4; }   /* (diag) the first pattern's version byte is not 4, 5, 6, 7 or 8 */
+            {   /* (3.5.4) the pattern's size is whatever the version says — unless the version's size is
+             * wrong for this song (a 3.2/3.3 save whose layout the reconstruction miscounted by a byte).
+             * So try the version's size first, then every other version's size, and keep the one that
+             * unpacks the first pattern cleanly; a wrong size cannot unpack cleanly (it overflows the
+             * target or runs the stream out), so the size that works is the song's real one. */
+                static const uint32_t try_sz[5] = { PAT4_SIZE, PAT5_SIZE, PAT6_SIZE, PATV7_SIZE, sizeof pat[0] };
+                uint32_t first = NPAT, cand[6], nc = 0, ci;
+                for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) { first = k; break; }
+                cand[nc++] = psz;
+                for (ci = 0; ci < 5u; ci++) if (try_sz[ci] != psz) cand[nc++] = try_sz[ci];
+                psz = 0;
+                for (ci = 0; ci < nc; ci++) {
+                    sr_off = save_pos; ss_n = 0; sr_n = 0;
+                    d[0] = (uint8_t *)&pat[first]; len[0] = cand[ci]; uk_to(d, len, 1);
+                    if (!uk_run()) { psz = cand[ci]; break; }
+                }
+                if (!psz) { pat_lock = 0; return -5; }   /* (diag) no size unpacks the first pattern: the data is corrupt, not just miscounted */
+                sr_off = save_pos; ss_n = 0; sr_n = 0;
+            }
             for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) {
                 d[0] = (uint8_t *)&pat[k]; len[0] = psz; uk_to(d, len, 1);
-                if (uk_run()) { pat_lock = 0; return -1; }
+                if (uk_run()) { pat_lock = 0; return -5; }   /* (diag) a pattern's RLE unpack failed */
                 if (vb == 7u) pat_fromv7(&pat[k]);
                 else if (vb == 6u) pat_from6(&pat[k]);
                 else if (vb == 5u) pat_from5(&pat[k]);
@@ -1875,7 +1984,7 @@ static int sr_src(void)
         }
     } else {                                     /* one pattern (v2.4, v2.5): read into the bank's room, played as A */
         song2_t *o = (song2_t *)(void *)pat;
-        if (slot_load(i, o, v == 2 ? sizeof(song2_t) : sizeof(song1_t))) { pat_lock = 0; return -1; }
+        if (slot_load(i, o, v == 2 ? sizeof(song2_t) : sizeof(song1_t))) { pat_lock = 0; return -7; }   /* (diag) the slot read failed */
         fm1_irq_off();
         memcpy(&set, o->a.setb, sizeof set); memcpy(&eng, o->a.engb, sizeof eng);
         memcpy(&l7, o->a.laneb, sizeof l7); g_lane_from_v3(&l7);
@@ -1905,10 +2014,12 @@ static int sr_src(void)
     return 0;
 }
 static volatile uint8_t names_dirty;
-static void user_blob_save(void)                 /* blob 1: the sounds, then the names */
+static volatile uint8_t chordmaps_dirty;   /* (3.5.7) a chord map changed: blob 1 (with the names) needs saving */
+static void user_blob_save(void)                 /* blob 1: the sounds, then the names, then the chord maps */
 {
-    static uint8_t b1[sizeof user + sizeof uname + sizeof sname];
+    static uint8_t b1[sizeof user + sizeof uname + sizeof sname + sizeof chordbank];
     memcpy(b1, &user, sizeof user); memcpy(b1 + sizeof user, uname, sizeof uname); memcpy(b1 + sizeof user + sizeof uname, sname, sizeof sname);
+    memcpy(b1 + sizeof user + sizeof uname + sizeof sname, &chordbank, sizeof chordbank);
     blob_save(1, b1, sizeof b1);
 }
 /* the backup protocol's (v2.8) 5 NAMES -> 5, 8 songs then NUSER sounds: used (0/1), 12 name bytes (0-padded);
@@ -1925,6 +2036,33 @@ static uint32_t names_ext(const uint8_t *p, uint32_t n, uint8_t *o, uint32_t w)
         }
         return w;
     }
+    if (p[3] == 7u) {   /* (3.5.8) CHORDMAP: one chord map in (index, name 12, scale, root, key roots 27, key types 27) */
+        chordmap_t *m;
+        if (n != 73u) return 0;
+        o[w++] = p[4];
+        if (p[4] >= NCHORDMAP) { o[w++] = 1; return w; }
+        m = &chordbank.map[p[4]];
+        for (k = 0; k < NAME_N; k++) m->name[k] = (char)(p[5 + k] & 0x7F);
+        m->scale = p[17] % NSCALE; m->root = p[18] % 12u;
+        for (k = 0; k < NMAPKEY; k++) m->key_root[k] = p[19 + k] % 12u;
+        for (k = 0; k < NMAPKEY; k++) m->key_type[k] = p[46 + k] % (FS_NCHORD + 1u);
+        chordbank.magic = CHORDMAP_MAGIC;
+        chordmaps_dirty = 1;
+        o[w++] = 0;
+        return w;
+    }
+    if (p[3] == 8u) {   /* (3.5.8) CHORDMAPS: one map out (index in, name 12, scale, root, key roots 27, key types 27) */
+        chordmap_t *m;
+        if (n != 5u || p[4] >= NCHORDMAP) return 0;
+        m = &chordbank.map[p[4]];
+        o[w++] = p[4];
+        for (k = 0; k < NAME_N; k++) o[w++] = (uint8_t)m->name[k] & 0x7Fu;
+        o[w++] = m->scale; o[w++] = m->root;
+        for (k = 0; k < NMAPKEY; k++) o[w++] = m->key_root[k];
+        for (k = 0; k < NMAPKEY; k++) o[w++] = m->key_type[k];
+        return w;
+    }
+    if (p[3] != 6u) return 0;   /* not NAMES, RENAME, CHORDMAP or CHORDMAPS */
     if (n < 6u || n > 6u + 32u) return 0;                 /* (a longer name: cut to 12) */
     o[w++] = p[4]; o[w++] = p[5];
     if (p[4] > 1u || p[5] >= (p[4] ? NUSER : NSONG)) { o[w++] = 1; return w; }
@@ -2060,11 +2198,14 @@ static void app_main(void)
             static uint32_t cg_held, ce_held, cg_t, ce_t, cg_page, ce_page, chord_edit;
             static uint32_t cs_held, cs_t, cs_page;   /* (3.4) FILL: SEQ's held state (GLO + SEQ: a fill) */
             static uint32_t ca_held, ca_t, ca_page;   /* (3.4) NOTE REPEAT: ARP's held state (GLO + ARP: repeat on/off) */
-            uint32_t chord = 0, fill = 0, nr = 0;
+            static uint32_t csel_held, csel_t, csel_page;   /* (3.5.6) DELETE: SEL's held state (EDIT + SEL on SONGS: delete the slot) */
+            uint32_t chord = 0, fill = 0, nr = 0, del = 0;
             if (b & (1u << BTN_GLO)) { if (!cg_held) { cg_page = page; cg_t = fm1_ms; } cg_held = 1; }
             if (b & (1u << BTN_EDIT)) { if (!ce_held) { ce_page = page; ce_t = fm1_ms; } ce_held = 1; }
             if (b & (1u << BTN_SEQ)) { if (!cs_held) { cs_page = page; cs_t = fm1_ms; } cs_held = 1; }
             if (b & (1u << BTN_ARP)) { if (!ca_held) { ca_page = page; ca_t = fm1_ms; } ca_held = 1; }
+            if (b & (1u << BTN_SEL)) { if (!csel_held) { csel_page = page; csel_t = fm1_ms; } csel_held = 1; }
+            if (rel & (1u << BTN_SEL)) csel_held = 0;
             if (rel & (1u << BTN_GLO)) cg_held = 0;
             if (rel & (1u << BTN_EDIT)) ce_held = 0;
             if (rel & (1u << BTN_SEQ)) cs_held = 0;
@@ -2078,6 +2219,11 @@ static void app_main(void)
             if ((b & (1u << BTN_GLO)) && (b & (1u << BTN_ARP))) nr = 1;   /* (3.4) both at once */
             else if ((b & (1u << BTN_ARP)) && cg_held) nr = 1;   /* (3.4.5) GLO held, ARP now — no time limit */
             else if ((b & (1u << BTN_GLO)) && ca_held) nr = 1;   /* ARP held, GLO now */
+            if (page == PG_SONG) {   /* (3.5.6) EDIT + SEL on SONGS: delete the selected slot (both at once, or one held and the other now) */
+                if ((b & (1u << BTN_EDIT)) && (b & (1u << BTN_SEL))) del = 1;
+                else if ((b & (1u << BTN_SEL)) && ce_held) del = 1;
+                else if ((b & (1u << BTN_EDIT)) && csel_held) del = 1;
+            }
             if (chord) {
                 if (!(b & (1u << BTN_GLO)) && cg_held) { page = cg_page; gn_intro = 0; }   /* (GLO already acted: back to where it was) */
                 if (!(b & (1u << BTN_EDIT)) && ce_held) page = ce_page;   /* (EDIT already acted: back to where it was) */
@@ -2103,6 +2249,15 @@ static void app_main(void)
                 cg_t = ca_t = fm1_ms;   /* (hold one, tap the other again: still a toggle) */
                 b &= ~((1u << BTN_GLO) | (1u << BTN_ARP));
             }
+            if (del) {   /* (3.5.6) EDIT + SEL on SONGS: delete the selected song slot (an erase stalls the sound, so stop first) */
+                char s[16];
+                put_named(s, sname[song_sel], "SONG ", song_sel + 1u);
+                if (fs_play) say("STOP TO DELETE", "");
+                else if (!(song_used >> song_sel & 1u)) say(s, "  EMPTY");
+                else if (song_delete(song_sel)) say("DELETE FAILED", "");
+                else say(s, "  DELETED");
+                b &= ~((1u << BTN_EDIT) | (1u << BTN_SEL));
+            }
             if (chord_edit && (rel & (1u << BTN_EDIT))) { rel &= ~(1u << BTN_EDIT); chord_edit = 0; }
         }
         if (page == PG_SONG) {                   /* SONGS: SAVE stores, SEL loads, GLO (or HOME) back */
@@ -2114,8 +2269,9 @@ static void app_main(void)
                 else say(s, "  SAVED");
             }
             if (b & (1u << BTN_SEL)) {
-                if (!(song_used >> song_sel & 1u)) say(s, "  EMPTY");
-                else if (song_load(song_sel)) say("LOAD FAILED", "");
+                int lr;
+                if (!(song_used >> song_sel & 1u)) { song_blank(); set_apply(); dirty = 1; g_dirty = 1; t_change = fm1_ms; say(s, "  BLANK"); }   /* (3.5.7) an empty slot loads as a blank pattern */
+                else if ((lr = song_load(song_sel))) { char e[24]; put_u(put(e, "LOAD FAILED -"), (uint32_t)(-lr)); say(e, ""); }   /* (diag) the code says where the load stopped */
                 else { set_apply(); dirty = 1; g_dirty = 1; t_change = fm1_ms; say(s, "  LOADED"); }
             }
             if (b & (1u << BTN_GLO | 1u << BTN_HOME)) page = song_back;
@@ -2236,7 +2392,7 @@ static void app_main(void)
             if (page == PG_GROOVE || page == PG_GENIE) g_track = (uint32_t)clampi((int32_t)g_track + e, 0, G_NT - 1);
             else if (page == PG_FX) fx_focus = (uint32_t)clampi((int32_t)fx_focus + e, 0, FX_N - 1);
             else if (page == PG_SONG) {}
-            else { set.scale = (uint8_t)(((int32_t)set.scale + e) % (int32_t)NSCALE + (int32_t)NSCALE) % NSCALE; chg = 1; }
+            else { set.scale = (uint8_t)(((int32_t)set.scale + e) % (int32_t)(NSCALE + NCHORDMAP) + (int32_t)(NSCALE + NCHORDMAP)) % (NSCALE + NCHORDMAP); chg = 1; }   /* (3.5.7) ALGORITHM: the scales, then the user's chord maps */
         }
         for (k = 0; k < 4u; k++) {
             if ((e = fm1_enc_take(ENC_KNOB1 + k)) == 0) continue;
@@ -2354,7 +2510,7 @@ static void app_main(void)
                 g_dirty = 1;
             } else if (PAGE_P[page][k] == -2) { /* ENGINE: (v2.9) that engine's first preset, so the name and the sound agree */
                 uint32_t ne = (uint32_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1), i;
-                while (ne == 2u || ne == 3u) ne = (uint32_t)clampi((int32_t)ne + (e > 0 ? 1 : -1), 0, FS_NENG - 1);   /* (3.5.1) DX and FM3 are gone: skip them */
+                if (ne == 2u) ne = (uint32_t)clampi((int32_t)ne + (e > 0 ? 1 : -1), 0, FS_NENG - 1);   /* (3.5.2) DX is gone from the list: skip it */
                 if (ne != eng.live)
                     for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == ne) { load_preset(i); say(PRESET[i].name, ""); break; }
             } else if (PAGE_P[page][k] == P_WAVE && eng.live == 2u) {   /* DX: the next patch (its name for a moment) */
@@ -2493,7 +2649,7 @@ static void app_main(void)
             if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); blob_save(4, &eng, sizeof eng); dirty = 0; }
             if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); { static uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod]; memcpy(b3, &fs_lane, sizeof fs_lane); memcpy(b3 + sizeof fs_lane, &fs_midi, sizeof fs_midi); memcpy(b3 + sizeof fs_lane + sizeof fs_midi, &fs_mod, sizeof fs_mod); blob_save(3, b3, sizeof b3); } fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0;
                 if (pat_dirty) { pat_dirty = 0; if (pat_bank_save()) say("PATTERNS TOO FULL", ""); } }
-            if (udirty || names_dirty) { user_blob_save(); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; names_dirty = 0; }
+            if (udirty || names_dirty || chordmaps_dirty) { user_blob_save(); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; names_dirty = 0; chordmaps_dirty = 0; }
         }
     }
 }

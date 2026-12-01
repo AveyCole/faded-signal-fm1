@@ -13,7 +13,7 @@ int main(void)
         if (!strncmp(PRESET[i].name, "FM ", 3)) nfm++;
         if (PRESET[i].eng != 1u && !strncmp(PRESET[i].name, "FM ", 3)) fail = 1;
     }
-    if (nfm != 32u || NPRESET != 72u) { printf("FAIL the list: %u FM of %u\n", nfm, (unsigned)NPRESET); fail = 1; }
+    if (nfm != 32u || NPRESET != 84u) { printf("FAIL the list: %u FM of %u\n", nfm, (unsigned)NPRESET); fail = 1; }
     /* 1: an old save (no stamp): index points at HARP, p[] from something else -> HARP's sound loaded */
     memset(&eng, 0, sizeof eng); set.preset = (uint8_t)hp; memset(set.p, 7, sizeof set.p);
     preset_refind();

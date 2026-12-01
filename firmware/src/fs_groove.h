@@ -553,8 +553,10 @@ static uint32_t fs_step_len(uint32_t t, uint32_t s)
     if (!l) l = fs_g.deflen[t - M_HEX];
     return l < 1u ? 1u : l > G_NS ? G_NS : l;
 }
-static const int8_t FS_CHORDS[8][4] = {
-    {0, 4, 7, 12}, {0, 3, 7, 12}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 4, 7, 10}, {0, 2, 7, 12}, {0, 5, 7, 12}, {0, 3, 10, 14}};
+#define FS_NCHORD 17u
+static const int8_t FS_CHORDS[FS_NCHORD][4] = {
+    {0, 4, 7, 12}, {0, 3, 7, 12}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 4, 7, 10}, {0, 2, 7, 12}, {0, 5, 7, 12}, {0, 3, 10, 14},
+    {0, 4, 7, 14}, {0, 4, 10, 14}, {0, 4, 7, 9}, {0, 3, 7, 9}, {0, 3, 6, 9}, {0, 4, 8, 12}, {0, 3, 6, 10}, {0, 5, 7, 10}, {0, 4, 8, 11}};
 static const char *const FS_CHORD_NAME[9] = {"MAJ", "MIN", "MAJ7", "MIN7", "DOM7", "SUS2", "SUS4", "MIN9", "IN KEY"};
 static uint32_t fs_chord(int32_t root, uint32_t shape, int32_t *out)   /* the SHAPE's chord: 4 or 5 notes */
 {

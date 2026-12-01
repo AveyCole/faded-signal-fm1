@@ -146,7 +146,7 @@ static uint32_t bk_handle(const uint8_t *p, uint32_t n, int *reboot)
         *reboot = 1;
         break;
 #ifdef BACKUP_EXT
-    case 5: case 6:                              /* the firmware's own (Faded Signal: NAMES, RENAME) */
+    case 5: case 6: case 7: case 8:               /* the firmware's own (Faded Signal: NAMES, RENAME, CHORDMAP, CHORDMAPS) */
         if (bk_lock) { bk_out[w++] = 1; break; }
         w = BACKUP_EXT(p, n, bk_out, w);
         if (!w) return 0;
