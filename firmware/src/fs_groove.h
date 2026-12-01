@@ -457,10 +457,8 @@ static void g_groove_from_v3(fs_groove_t *g, const fs_groove_v3_t *o)
 static void g_sends_default(fs_groove_t *g, uint8_t space)
 {
     uint32_t t;
-    for (t = 0; t < G_NT; t++) {
-        if (t < M_HEX) { g->send_d[t] = 0; g->send_r[t] = 8; }
-        else { g->send_d[t] = space; g->send_r[t] = space; }
-    }
+    (void)space;   /* (3.4.1) the FX sends default to 0 (off): no delay or reverb until the mixer turns it up */
+    for (t = 0; t < G_NT; t++) { g->send_d[t] = 0; g->send_r[t] = 0; }
 }
 /* (3.2) a groove saved by v3.1 (G_VER 4) into g: WARP and GLIDE off, the sends from the song's SPACE */
 static void g_groove_from_v4(fs_groove_t *g, const fs_groove_v4_t *o, uint8_t space)
@@ -681,12 +679,58 @@ static uint32_t fs_hz_inc(uint32_t hz_q8) { return (uint32_t)(((uint64_t)hz_q8 *
 static uint32_t g_scale(uint32_t inc, int32_t m) { return (uint32_t)(((uint64_t)inc * (uint32_t)m) >> 16); }
 static const uint32_t PERC_RATIO[8] = {32768, 65536, 92406, 131072, 180879, 229376, 275251, 353894};
 static const uint32_t METAL_RATIO[6] = {65536, 97172, 117992, 166882, 172374, 255398};
-static int32_t fs_softclip(int32_t x)            /* engine.c's x (27 + x^2) / (27 + 9 x^2), Q16 */
+/* (3.4.2) the softclip as a table: engine.c's x (27 + x^2) / (27 + 9 x^2), Q16, over [0, 4*ONE] in 1024
+ * steps, linear between points (max error 32 LSBs, 0.05% of full scale — inaudible). The division version cost
+ * a software divide per call, and RADIO calls it twice a sample; that was the crunch. Odd, so the table holds
+ * [0, 4*ONE] only and the sign is mirrored. */
+static const int32_t FS_SOFTCLIP_LUT[257] = {
+   0,1024,2032,3056,4080,5104,6128,7136,
+   8144,9152,10160,11152,12160,13136,14128,15104,
+   16080,17040,18000,18960,19904,20832,21760,22688,
+   23584,24496,25376,26256,27136,28000,28848,29696,
+   30512,31344,32144,32944,33728,34496,35264,36016,
+   36752,37488,38208,38896,39600,40272,40944,41600,
+   42240,42880,43504,44096,44704,45280,45856,46432,
+   46976,47520,48032,48544,49056,49552,50032,50512,
+   50960,51424,51856,52272,52704,53104,53504,53904,
+   54272,54640,55008,55344,55696,56032,56352,56672,
+   56976,57280,57568,57840,58112,58384,58640,58896,
+   59136,59376,59600,59824,60048,60256,60464,60656,
+   60848,61040,61216,61376,61552,61712,61872,62032,
+   62176,62320,62448,62576,62720,62832,62960,63072,
+   63184,63296,63392,63488,63584,63680,63776,63856,
+   63936,64016,64096,64160,64240,64304,64368,64432,
+   64480,64544,64592,64640,64704,64752,64800,64832,
+   64880,64928,64960,64992,65024,65056,65088,65120,
+   65152,65168,65200,65216,65248,65264,65280,65312,
+   65328,65344,65360,65360,65376,65392,65408,65424,
+   65424,65440,65440,65456,65472,65472,65472,65488,
+   65488,65488,65504,65504,65504,65504,65504,65520,
+   65520,65520,65520,65520,65520,65520,65520,65520,
+   65520,65536,65520,65520,65520,65520,65520,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,65536,65536,65536,65536,65536,65536,65536,
+   65536,
+};
+static int32_t fs_softclip(int32_t x)
 {
-    int32_t x12, x2;
+    int32_t ax, idx, frac, a, b, y;
     if (x > 3 * ONE) x = 3 * ONE; else if (x < -3 * ONE) x = -3 * ONE;
-    x12 = x >> 4; x2 = (x12 * x12) >> 12;
-    return ((x12 * ((110592 + x2) >> 4)) / ((110592 + 9 * x2) >> 4)) << 4;
+    ax = x < 0 ? -x : x;
+    idx = ax >> 10;
+    if (idx >= 256) y = FS_SOFTCLIP_LUT[256];
+    else {
+        frac = ax & 1023;
+        a = FS_SOFTCLIP_LUT[idx]; b = FS_SOFTCLIP_LUT[idx + 1];
+        y = a + (((b - a) * frac) >> 10);
+    }
+    return x < 0 ? -y : y;
 }
 static void g_trigger_drum(uint32_t t, uint32_t st)
 {

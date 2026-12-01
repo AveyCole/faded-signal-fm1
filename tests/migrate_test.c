@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* (3.2) the v3.1 groove (G_VER 4) migrates into the new struct: WARP and GLIDE
- * off, the synth sends from the song's SPACE, the drums no delay and the
- * same small reverb. (3.3) HUMANIZE off too. */
+ * off, the FX sends all 0 (3.4.1: the sends default to off, not the song's
+ * SPACE or a small reverb). (3.3) HUMANIZE off too. */
 #define main faded_main
 #include "../firmware/src/faded.c"
 #undef main
@@ -25,8 +25,8 @@ int main(void)
     CHECK(g.prm[M_HEX][G_VOL] == 100u && g.note[0][4] == 65u, "the params and notes survive");
     for (t = 0; t < G_NT; t++) {
         CHECK(g.warp[t] == 0u, "WARP off after migration");
-        if (t < M_HEX) { CHECK(g.send_d[t] == 0u, "drums: no delay send"); CHECK(g.send_r[t] == 8u, "drums: the same small reverb"); }
-        else { CHECK(g.send_d[t] == 90u, "synths: delay send from SPACE"); CHECK(g.send_r[t] == 90u, "synths: reverb send from SPACE"); }
+        if (t < M_HEX) { CHECK(g.send_d[t] == 0u, "drums: no delay send"); CHECK(g.send_r[t] == 0u, "drums: no reverb send"); }
+        else { CHECK(g.send_d[t] == 0u, "synths: no delay send"); CHECK(g.send_r[t] == 0u, "synths: no reverb send"); }
     }
     for (t = 0; t < G_NSYN; t++) CHECK(g.glide[t] == 0u, "GLIDE off after migration");
     for (t = 0; t < G_NT; t++) CHECK(g.hum[t] == 0u, "HUMANIZE off after migration");

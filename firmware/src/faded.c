@@ -46,14 +46,11 @@ static void fs_midi_note(uint32_t on, uint32_t note)
 }
 
 static volatile uint32_t render_pct;            /* the render's share of a block's time, % (GLOBAL shows it) */
-static void app_audio(int32_t *out, uint32_t n)
+/* (3.4.1) the governor: the audio ISR feeds it the whole half-buffer's time (the synth AND the USB tap, the
+ * master and the shift), so the load it sees is the real one. Measuring the synth alone hid the USB cost, and
+ * recording USB audio overran the block while the governor still thought it was light. */
+static void app_audio_load(uint32_t us, uint32_t n)
 {
-#ifndef DINGHY_HOST
-    uint32_t t0 = fm1_ticks(), us;
-#endif
-    fs_audio(out, n);
-#ifndef DINGHY_HOST
-    us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
     fs_render_raw = us * 100u / (n * 1000u / 44u);   /* the block's raw %, for the note-on gate */
     render_pct = (render_pct * 7u + fs_render_raw) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
     /* the load level (3.2): 2 when the render passes 88%, 1 from 79% (unchanged below that) */
@@ -64,7 +61,10 @@ static void app_audio(int32_t *out, uint32_t n)
     else if (!cpu1_ok && fs_vmax > 10u) fs_vmax = 10u;
     /* a block that ran over: fade its two quietest tails and lower the cap by two */
     if (fs_render_raw > 85u) { fs_shed_tails(); if (fs_vmax > FS_NV_MIN + 1u) fs_vmax -= 2u; }
-#endif
+}
+static void app_audio(int32_t *out, uint32_t n)
+{
+    fs_audio(out, n);
 }
 
 #include "kit_mirror.h"                         /* FM-1 Mirror: the screen on a computer */
@@ -695,6 +695,7 @@ static void set_load(void)
     set_check();
     if (blob_load(4, &eng, sizeof eng) || eng.magic != ENG_MAGIC) {   /* the engines: blob 4 (none yet: all ANALOG) */
         uint32_t i; eng.magic = ENG_MAGIC; eng.live = 0; for (i = 0; i < NUSER; i++) eng.user[i] = 0;
+        eng.glide = 0;   /* (3.4.1) the keys' GLIDE defaults to off: a stale blob left it on */
         if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
     }
     fs_keys_glide = eng.glide;               /* (3.2) the keys' GLIDE, into the audio */

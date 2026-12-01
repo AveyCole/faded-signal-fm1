@@ -423,6 +423,7 @@ extern void isr_timer5(void);
 static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
 static volatile int32_t master_q12 = 2048;
 static void app_audio(int32_t *out, uint32_t n);
+static void app_audio_load(uint32_t us, uint32_t n);   /* (3.4.1) the governor, fed by the ISR with the whole half-buffer's time */
 static void app_main(void);
 
 void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) */
@@ -434,6 +435,9 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
     if (p & FM1_AUDIO_HALF) {
         int32_t *o = &abuf[fm1_audio_free_half() * HALF_WORDS];
         uint32_t i, b;
+#ifndef DINGHY_HOST
+        uint32_t t0 = fm1_ticks();   /* (3.4.1) the whole half-buffer's time, not just the synth: the USB tap counts */
+#endif
         for (i = 0; i < HALF_WORDS; i++)
             o[i] = 0;
         UAC_ONLY(uac_render_start());
@@ -446,6 +450,9 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             UAC_ONLY(uac_tap(o + 2u * b, 32u));   /* the computer records what the speaker plays */
         for (i = 0; i < HALF_WORDS; i++)
             o[i] <<= 7;
+#ifndef DINGHY_HOST
+        app_audio_load((fm1_ticks() - t0) / FM1_TICKS_PER_US, HALF_FRAMES);
+#endif
         fm1_audio_ack_half();
     }
     in_audio = 0;
