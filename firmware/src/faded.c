@@ -187,7 +187,15 @@ static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE
 /* (v2.9) the LFO and the sidechain's settings: blob 3, after the lanes and the MIDI settings (a v2.8 blob 3 still loads) */
 #define MOD_MAGIC 0x444F4D46u                   /* "FMOD" */
 static struct { uint32_t magic; uint8_t lfo[4], sc[6], pad[2]; } fs_mod;   /* lfo: RATE DEPTH DEST SHAPE; sc: SRC TGT AMT ATK HOLD REL */
-static uint32_t side_bank;                      /* SIDECHAIN's knobs: 0 SOURCE TARGET AMOUNT RELEASE, 1 ATTACK HOLD */
+/* (v2.9) GLOBAL's REC: QUANT puts a played note on the nearest step; FREE also keeps how early or late it was, as the
+ * step's NUDGE (24ths of the lane's step, -11..11) */
+#define REC_FREE fs_mod.pad[0]
+static int8_t rec_nudge(uint32_t pos)            /* pos: 0..1023 into the lane's step */
+{
+    int32_t n = pos >= 512u ? -(int32_t)(((1024u - pos) * 24u + 512u) / 1024u) : (int32_t)((pos * 24u + 512u) / 1024u);
+    return (int8_t)(n < -11 ? -11 : n > 11 ? 11 : n);
+}
+static uint32_t side_bank;                     /* SIDECHAIN's knobs: 0 SOURCE TARGET AMOUNT RELEASE, 1 ATTACK HOLD */
 static void mod_default(void)
 {
     static const uint8_t L[4] = {50, 0, LFO_CUT, LS_SINE}, S[6] = {0, 0, 0, 6, 20, 60};
@@ -200,6 +208,7 @@ static void mod_apply(void)                     /* (checked, then into the sound
     uint32_t k;
     for (k = 0; k < 4u; k++) if (fs_mod.lfo[k] > 127u) fs_mod.lfo[k] = 0;
     for (k = 0; k < 6u; k++) if (fs_mod.sc[k] > 127u) fs_mod.sc[k] = 0;
+    fs_mod.pad[0] &= 1u; fs_mod.pad[1] = 0;
     fs_mod.lfo[2] %= LFO_NDEST; fs_mod.lfo[3] %= LFO_NSHAPE; fs_mod.sc[0] %= SC_NSRC; fs_mod.sc[1] %= SC_NTGT;
     fs_lfo_rate = fs_mod.lfo[0]; fs_lfo_depth = fs_mod.lfo[1]; fs_lfo_dest = fs_mod.lfo[2]; fs_lfo_shape = fs_mod.lfo[3];
     fs_sc_src = fs_mod.sc[0]; fs_sc_tgt = fs_mod.sc[1]; fs_sc_amt = fs_mod.sc[2];
@@ -791,11 +800,12 @@ static void draw_page(uint32_t pg)
         uint32_t v = 0;
         s[0] = 0;
         if (pg == PG_GLOBAL) {
-            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "", ""};
+            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", ""};
             name = glob_bank ? G2[c] : G[c];
             if (glob_bank) {                    /* the second set (SEL): where the keys' notes go out, THRU */
                 if (c == 0u) { if (fs_midi.och) put_u(s, fs_midi.och); else put(s, "AS IN"); v = fs_midi.och * 127u / 16u; }
                 else if (c == 1u) { put(s, fs_midi.thru ? "ON" : "OFF"); v = fs_midi.thru ? 127u : 0u; }
+                else if (c == 2u) { put(s, REC_FREE ? "FREE" : "QUANT"); v = REC_FREE ? 127u : 0u; }   /* (v2.9) */
                 else continue;
             } else
             if (c == 0u) put(s, NOTE_NAME[set.root]), v = set.root * 127u / 11u;
@@ -897,7 +907,8 @@ static void take_commit(void)
         uint32_t d = g_div(t), st = take.q / d, pos = ((take.q % d) * 1024u + take.qf) / d;
         take.early = pos >= 512u;                /* nearer the lane's next step than this one */
         s = (int32_t)((st + take.early) % g_len());
-        ms = fm1_ms - take.t0;                   /* how long it was held, in the lane's steps (a 32nd: 7500 / bpm ms) */
+        if (REC_FREE) fs_stx.nud[t][s] = rec_nudge(pos);   /* (v2.9) FREE: as played, on NUDGE's 24ths */
+        ms = fm1_ms - take.t0;                  /* how long it was held, in the lane's steps (a 32nd: 7500 / bpm ms) */
         len = (ms * fs_bpm + 3750u * d) / (7500u * d);
     }
     len = len < 1u ? 1u : len > g_len() ? g_len() : len;
@@ -927,6 +938,7 @@ static void drum_key(uint32_t k)
         uint32_t d = g_div(t), q = (uint32_t)fs_gq, st = q / d, pos = ((q % d) * 1024u + fs_qfrac) / d, early = pos >= 512u;
         uint32_t s = (st + early) % g_len();
         g_set(t, s, 1);
+        if (REC_FREE) fs_stx.nud[t][s] = rec_nudge(pos);
         if (early) fs_skip[t] = (int8_t)s;      /* (heard already: not again when the step comes) */
         g_dirty = 1;
     }
@@ -1756,6 +1768,7 @@ static void app_main(void)
             } else if (page == PG_GLOBAL && glob_bank) {
                 if (k == 0u) { fs_midi.och = (uint8_t)clampi((int32_t)fs_midi.och + e, 0, 16); midi_och = fs_midi.och; }
                 else if (k == 1u) fs_midi.thru = e > 0 ? 1u : 0u;
+                else if (k == 2u) REC_FREE = e > 0 ? 1u : 0u;   /* (v2.9) REC: QUANT / FREE */
                 g_dirty = 1;
             } else if (PAGE_P[page][k] == -2) { /* ENGINE: (v2.9) that engine's first preset, so the name and the sound agree */
                 uint32_t ne = (uint32_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1), i;
@@ -1862,7 +1875,7 @@ static void app_main(void)
             sig = sig * 31u + eng.live;
             for (k = 0; k < 4u; k++) sig = sig * 31u + fs_mod.lfo[k];
             for (k = 0; k < 6u; k++) sig = sig * 31u + fs_mod.sc[k];
-            sig = sig * 31u + side_bank;
+            sig = sig * 31u + side_bank + REC_FREE * 7u;
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
         }

@@ -46,6 +46,20 @@ int main(void)
     block();
     CHECK(g_dv[1].on, "the next, the snare");
 
+    /* REC FREE: a hit's NUDGE, as played (24ths of the lane's step, the nearer step) */
+    CHECK(rec_nudge(0) == 0 && rec_nudge(128) == 3 && rec_nudge(511) == 11 && rec_nudge(512) == -11 && rec_nudge(1000) == -1, "the nudge grid");
+    {
+        uint32_t t0 = 0;
+        for (t = 0; t < G_NT; t++) for (s = 0; s < 4u; s++) fs_g.steps[t][s] = 0;
+        fs_stx_clear();
+        fs_play = 1; rec_arm = 1;
+        while (t0++ < 4000u && !(fs_gq == 8 && fs_qfrac > 200u && fs_qfrac < 400u)) block();   /* a quarter into 1X step 4 */
+        REC_FREE = 1; drum_key(0);
+        CHECK(g_on(M_KICK, 4) && fs_stx.nud[M_KICK][4] > 0, "FREE: late, on step 5, nudged later");
+        REC_FREE = 0; fs_stx.nud[M_KICK][4] = 0; drum_key(0);
+        CHECK(fs_stx.nud[M_KICK][4] == 0, "QUANT: no nudge");
+        fs_play = 0; rec_arm = 0;
+    }
     {   /* blob 3: v2.9's size, and v2.8's (no FMOD: the defaults) */
         uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod];
         CHECK(sizeof fs_mod == 16u, "FMOD: 16 bytes");
