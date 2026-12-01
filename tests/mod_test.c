@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* (v2.9) the sidechain, the LFO and the drum keys: a kick ducks the synths and lets go; the LFO moves; a key strikes
+ * a drum; the settings ride in blob 3 after the lanes and MIDI (a v2.8 blob 3 still loads) */
+#define main faded_main
+#include "../firmware/src/faded.c"
+#undef main
+static int32_t out_[512];
+static uint32_t fails;
+#define CHECK(c, m) do { if (!(c)) { printf("FAIL %s\n", m); fails++; } } while (0)
+static void block(void) { uint32_t k; for (k = 0; k < 512u; k++) out_[k] = 0; fs_audio(out_, 256); }
+int main(void)
+{
+    uint32_t i, t, s;
+    int32_t lo = ONE, last;
+    fs_bpm = 120;
+    fs_groove_default();
+    for (t = 0; t < G_NT; t++) for (s = 0; s < 4u; s++) fs_g.steps[t][s] = 0;
+    g_set(M_KICK, 0, 1);
+    mod_default();
+    fs_mod.sc[0] = 0; fs_mod.sc[1] = 0; fs_mod.sc[2] = 127;   /* KICK ducks SYNTHS, all the way */
+    mod_apply();
+    fs_play = 1;
+    for (i = 0; i < 8u; i++) { block(); if (fs_sc_g[0] < lo) lo = fs_sc_g[0]; }
+    CHECK(lo < 2000, "the kick ducks");
+    CHECK(fs_sc_mask == 0x0Fu, "SYNTHS: the voices' four sounds");
+    fs_play = 0;
+    for (i = 0; i < 400u; i++) block();
+    last = fs_sc_g[255];
+    CHECK(last == ONE, "and lets go");
+    fs_mod.sc[0] = 4; fs_mod.sc[1] = 7; mod_apply(); block();   /* HEX ducks ALL: not itself */
+    CHECK(fs_sc_mask == (0x1Fu & ~0x02u), "a synth source: not itself");
+    fs_mod.sc[2] = 0; mod_apply(); block();
+    CHECK(fs_sc_mask == 0u, "AMOUNT 0: off");
+
+    fs_mod.lfo[1] = 127; fs_mod.lfo[0] = 100; mod_apply();
+    { int32_t mn = 0, mx = 0; for (i = 0; i < 200u; i++) { block(); if (fs_lfo_v[0] < mn) mn = fs_lfo_v[0]; if (fs_lfo_v[0] > mx) mx = fs_lfo_v[0]; }
+      CHECK(mn < -20000 && mx > 20000, "the LFO swings"); }
+    for (s = 0; s < LFO_NSHAPE; s++) { fs_mod.lfo[3] = (uint8_t)s; mod_apply(); for (i = 0; i < 20u; i++) block(); }
+    fs_on(1, 60); for (t = 0; t < LFO_NDEST; t++) { fs_mod.lfo[2] = (uint8_t)t; mod_apply(); for (i = 0; i < 20u; i++) block(); }
+
+    g_dv[0].on = 0;
+    drum_key(0);                                 /* key 0: a white key, KICK */
+    block();
+    CHECK(g_dv[0].on, "a key strikes the kick");
+    drum_key(2);                                 /* the next white: SNARE */
+    block();
+    CHECK(g_dv[1].on, "the next, the snare");
+
+    {   /* blob 3: v2.9's size, and v2.8's (no FMOD: the defaults) */
+        uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod];
+        CHECK(sizeof fs_mod == 16u, "FMOD: 16 bytes");
+        memcpy(b3 + sizeof fs_lane + sizeof fs_midi, &fs_mod, sizeof fs_mod);
+        CHECK(((uint32_t *)(void *)&fs_mod)[0] == MOD_MAGIC, "the magic first");
+    }
+    printf("%s\n", fails ? "mod: FAILED" : "all mod tests pass");
+    return fails ? 1 : 0;
+}

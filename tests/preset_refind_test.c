@@ -13,7 +13,7 @@ int main(void)
         if (!strncmp(PRESET[i].name, "FM ", 3)) nfm++;
         if (PRESET[i].eng != 1u && !strncmp(PRESET[i].name, "FM ", 3)) fail = 1;
     }
-    if (nfm != 16u || NPRESET != 64u) { printf("FAIL the list: %u FM of %u\n", nfm, (unsigned)NPRESET); fail = 1; }
+    if (nfm != 20u || NPRESET != 80u) { printf("FAIL the list: %u FM of %u\n", nfm, (unsigned)NPRESET); fail = 1; }
     /* 1: an old save (no stamp): index points at HARP, p[] from something else -> HARP's sound loaded */
     memset(&eng, 0, sizeof eng); set.preset = (uint8_t)hp; memset(set.p, 7, sizeof set.p);
     preset_refind();
@@ -39,6 +39,11 @@ int main(void)
     preset_refind();
     if (fs_g.preset[0] != hp + 1 || fs_g.preset[1] != dxs + 1 || fs_g.preset[2] != NPRESET + 2u || pat[1].g.preset[0] != dxs + 1)
         { printf("FAIL lanes %u %u %u %u\n", fs_g.preset[0], fs_g.preset[1], fs_g.preset[2], pat[1].g.preset[0]); fail = 1; }
-    printf("%s (NPRESET %u)\n", fail ? "FAILED" : "all 6 cases pass", (unsigned)NPRESET);
+    /* 7: a v2.8 save (64 presets): lanes keep their factory places, a user slot moves to after the new ones */
+    fs_g.preset[0] = (uint8_t)(hp + 1); fs_g.preset[1] = 64u + 3u; fs_g.preset[2] = 0;
+    stamp("FM BELLS", 64); set.preset = (uint8_t)b;
+    preset_refind();
+    if (fs_g.preset[0] != hp + 1 || fs_g.preset[1] != NPRESET + 3u) { printf("FAIL v2.8 lanes %u %u\n", fs_g.preset[0], fs_g.preset[1]); fail = 1; }
+    printf("%s (NPRESET %u)\n", fail ? "FAILED" : "all 7 cases pass", (unsigned)NPRESET);
     return fail;
 }

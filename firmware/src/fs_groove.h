@@ -105,10 +105,12 @@ static void g_unlock(uint32_t t, uint32_t s)
     for (k = 0; k < G_NLK; k++) fs_lk[t][s][k] = 0;
     fs_stx.nud[t][s] = 0; fs_stx.cha[t][s] = fs_stx.vel[t][s] = fs_stx.rat[t][s] = 0;   /* (and its step settings) */
 }
+static uint32_t g_live_hit;                     /* (v2.9) a drum struck on the keys: the track's own six, no step's locks */
 static void g_params(uint32_t t, uint32_t s, uint8_t *p)   /* the track's six, with the step's locks */
 {
     uint32_t k;
     for (k = 0; k < G_NPARAM; k++) p[k] = fs_g.prm[t][k];
+    if (g_live_hit) return;
     for (k = 0; k < G_NLK; k++) if (fs_lk[t][s][k]) p[k] = (uint8_t)(fs_lk[t][s][k] - 1u);
 }
 static void fs_lk_check(void)
@@ -597,8 +599,43 @@ static void g_sched(uint32_t t, uint32_t st, uint32_t loop, int32_t at, int32_t 
 #ifdef DINGHY_HOST
 static uint32_t g_hs, g_fire_n, g_fire_at[256], g_fire_t[256];   /* (the host's tests: when each hit fired) */
 #endif
+/* (v2.9) the sidechain (ENV held): a hit on SOURCE (a track, or the keys) ducks TARGET by AMOUNT, ATTACK, HOLD, RELEASE.
+ * Its gain is worked out a sample at a time here; the drums take it as they're mixed, the voices a sub-block at a time */
+#define SC_NSRC 8u
+#define SC_KEYS 7u
+#define SC_NTGT 8u
+static const char *const SC_SRC_NAME[SC_NSRC] = {"KICK", "SNARE", "METAL", "PERC", "HEX", "CHORD", "FM", "KEYS"};
+static const char *const SC_TGT_NAME[SC_NTGT] = {"SYNTHS", "KEYS", "HEX", "CHORD", "FM", "LANES", "DRUMS", "ALL"};
+static const uint8_t SC_TGT_MASK[SC_NTGT] = {0x0F, 0x01, 0x02, 0x04, 0x08, 0x0E, 0x10, 0x1F};   /* bits 0..3 the voices' sounds (0 the keys'), 4 the drums */
+static volatile uint8_t fs_sc_src, fs_sc_tgt, fs_sc_amt, fs_sc_att = 6, fs_sc_hold = 20, fs_sc_rel = 60;
+static volatile uint8_t fs_sc_live;             /* the main loop: a note played (SOURCE KEYS) */
+static volatile uint8_t fs_drum_live;           /* the main loop: bit t, drum t struck on the keys */
+static uint32_t fs_sc_mask;                     /* this block: what ducks (SC_TGT_MASK, less the source) */
+static int32_t fs_sc_g[256];                    /* ... and the gain, a sample each, Q16 */
+static int32_t sc_env, sc_ia, sc_ir, sc_amt;
+static uint32_t sc_st, sc_hn, sc_hold_s;        /* sc_st: 0 idle, 1 attack, 2 hold, 3 release */
+static void sc_hit(uint32_t src) { if (fs_sc_amt && src == fs_sc_src) sc_st = 1; }
+static void sc_block(void)
+{
+    static const uint8_t SRC_BIT[SC_NSRC] = {0x10, 0x10, 0x10, 0x10, 0x02, 0x04, 0x08, 0x01};
+    uint32_t a = fs_sc_att, h = fs_sc_hold, r = fs_sc_rel, src = fs_sc_src < SC_NSRC ? fs_sc_src : 0u;
+    sc_ia = (int32_t)(ONE / (1u + a * a * 2205u / 16129u));          /* 0 .. 50 ms */
+    sc_hold_s = h * h * 11025u / 16129u;                             /* 0 .. 250 ms */
+    sc_ir = (int32_t)(ONE / (441u + r * r * 44100u / 16129u));       /* 10 ms .. 1 s */
+    sc_amt = fs_sc_amt * 516;
+    fs_sc_mask = fs_sc_amt ? SC_TGT_MASK[fs_sc_tgt % SC_NTGT] & ~(src < 4u ? 0u : SRC_BIT[src]) : 0u;   /* (a synth source: not itself) */
+    if (fs_sc_live) { fs_sc_live = 0; sc_hit(SC_KEYS); }
+}
+static int32_t sc_tick(void)
+{
+    if (sc_st == 1u) { sc_env += sc_ia; if (sc_env >= ONE) { sc_env = ONE; sc_st = 2; sc_hn = sc_hold_s; } }
+    else if (sc_st == 2u) { if (sc_hn) sc_hn--; else sc_st = 3; }
+    else if (sc_st == 3u) { sc_env -= sc_ir; if (sc_env <= 0) { sc_env = 0; sc_st = 0; } }
+    return ONE - mul16(sc_amt, sc_env);
+}
 static void g_fire(uint32_t t, uint32_t st, uint32_t r)
 {
+    sc_hit(t);
 #ifdef DINGHY_HOST
     if (g_fire_n < 256u) { g_fire_at[g_fire_n] = g_hs; g_fire_t[g_fire_n++] = t; }
 #endif
@@ -632,8 +669,16 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
         for (t = 0; t < G_NT; t++) { fs_tstep[t] = -1; g_pqn[t] = 0; } }
     g_prev_play = play;
     if (g_moff_n) g_midi_tick(n);
+    sc_block();
+    if (fs_drum_live) {                         /* (v2.9) the drums struck on the keys */
+        uint32_t m = fs_drum_live;
+        fs_drum_live = 0;
+        g_live_hit = 1;
+        for (t = 0; t < 4u; t++) if (m >> t & 1u) { g_xvel = ONE; g_trigger_drum(t, 0); sc_hit(t); }
+        g_live_hit = 0;
+    }
     for (i = 0; i < n; i++) {
-        int32_t l = 0, r = 0;
+        int32_t l = 0, r = 0, scg;
         if (play) {
             g_left -= 256;
             if (g_left <= 0) {                  /* a 32nd: the lanes whose step it is */
@@ -686,8 +731,13 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
 #endif
             if (g_clk_n) { g_clk_left -= 256; if (g_clk_left <= 0) { G_RT(0xF8u); g_clk_n--; g_clk_left += g_clk_int; } }
         }
+        fs_sc_g[i] = scg = sc_tick();
         for (t = 0; t < 4u; t++)
-            if (g_dv[t].on) { int32_t s = g_tick(&g_dv[t]); l += mul16(s, g_dv[t].gl); r += mul16(s, g_dv[t].gr); }
+            if (g_dv[t].on) {
+                int32_t s = g_tick(&g_dv[t]);
+                if ((fs_sc_mask & 0x10u) && t != fs_sc_src) s = mul16(s, scg);   /* (the sidechain: not the source drum) */
+                l += mul16(s, g_dv[t].gl); r += mul16(s, g_dv[t].gr);
+            }
         if (kit->drive > ONE) {                 /* the kit: saturation -> the sampler's crush -> the lowpass */
             l = mul16(fs_softclip(mul16(l, kit->drive)), kit->back);
             r = mul16(fs_softclip(mul16(r, kit->drive)), kit->back);

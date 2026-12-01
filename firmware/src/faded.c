@@ -41,7 +41,7 @@ static void rec_off(uint32_t note);
 static void fs_midi_note(uint32_t on, uint32_t note)
 {
     if (note > 127u) return;
-    if (on) { fs_on((uint16_t)(0x400u + note), (uint8_t)note); rec_on(note); }
+    if (on) { fs_on((uint16_t)(0x400u + note), (uint8_t)note); rec_on(note); fs_sc_live = 1; }
     else { fs_off((uint16_t)(0x400u + note)); rec_off(note); }
 }
 
@@ -143,6 +143,25 @@ static const preset_t PRESET[] = {
     {"DX SEQUENCEME", {118, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
     {"DX VECTORFRON", {122, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
     {"DX SWISSYNTH", {126, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    /* (v2.9) more of the base sounds: added at the end only, so saved places keep their sounds */
+    /*                 wave det cut reso env att rel wob age spc sub chor sus dec */
+    {"VHS STRINGS",   {15, 85, 52, 12, 22, 95, 95, 85, 75, 85, 15, 120, 115, 80}, 82},
+    {"ACID TAPE",     {0, 8, 30, 105, 115, 0, 22, 20, 45, 30, 40, 0, 10, 22}, 120},
+    {"POLY BRASS",    {35, 55, 45, 25, 80, 12, 40, 40, 40, 55, 20, 70, 95, 45}, 92},
+    {"HAZE PAD",      {50, 100, 35, 30, 35, 120, 120, 110, 85, 110, 30, 127, 120, 95}, 76},
+    {"WOBBLE BASS",   {90, 20, 28, 80, 95, 0, 25, 30, 55, 15, 110, 10, 70, 30}, 86},
+    {"MELLOW KEYS",   {70, 25, 48, 10, 40, 3, 50, 45, 60, 55, 25, 85, 40, 55}, 84},
+    {"THIN SYNC LEAD", {120, 60, 85, 60, 70, 2, 30, 35, 25, 50, 0, 30, 100, 35}, 96},
+    {"DEEP SUB",      {0, 0, 18, 10, 20, 2, 30, 10, 20, 5, 127, 0, 110, 50}, 84},
+    {"CHIME DUST",    {110, 45, 95, 35, 85, 0, 75, 60, 80, 100, 0, 90, 0, 40}, 78},
+    {"ORGAN DRIFT",   {100, 35, 62, 8, 10, 6, 30, 95, 70, 65, 70, 100, 127, 50}, 82},
+    {"WARM PLUCK",    {45, 30, 40, 40, 95, 0, 35, 35, 45, 60, 30, 60, 0, 18}, 90},
+    {"SLOW SWEEP",    {25, 75, 20, 70, 110, 100, 100, 70, 50, 90, 20, 110, 110, 120}, 80},
+    /*                 ratio det cut reso fm att rel wob age spc sub chor sus dec */
+    {"FM WOOD",       {32, 20, 100, 0, 50, 0, 40, 30, 40, 40, 10, 40, 0, 30}, 90, 1},
+    {"FM CLAV",       {101, 15, 110, 15, 75, 0, 25, 25, 30, 30, 0, 30, 30, 20}, 96, 1},
+    {"FM SOFT PAD",   {11, 60, 80, 5, 30, 90, 100, 70, 50, 100, 20, 120, 115, 90}, 76, 1},
+    {"FM STEEL",      {54, 35, 120, 5, 65, 0, 80, 40, 30, 70, 0, 60, 0, 60}, 84, 1},
 };
 #define NPRESET (sizeof PRESET / sizeof PRESET[0])
 typedef struct { const char *name; uint8_t iv[7], n; } scale_t;
@@ -162,9 +181,32 @@ static const char *const NOTE_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", 
 
 
 /* the pages: four parameters each (GLOBAL, GROOVE, FX, MIXER: their own) */
-enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, PG_FX, PG_MIX, PG_GENIE, PG_SONG, NPAGE };
-static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE", "FX", "MIXER", "GENIE", "SONGS"};
-static uint32_t glob_bank;                      /* GLOBAL's knobs: 0 KEY TEMPO MIDI IN CPU, 1 MIDI OUT THRU */
+enum { PG_TONE, PG_FILTER, PG_ENV, PG_TAPE, PG_GLOBAL, PG_GROOVE, PG_FX, PG_MIX, PG_GENIE, PG_SONG, PG_LFO, PG_SIDE, NPAGE };
+static const char *const PAGE_NAME[NPAGE] = {"TONE", "FILTER", "ENVELOPE", "TAPE", "GLOBAL", "GROOVE", "FX", "MIXER", "GENIE", "SONGS",
+                                             "LFO", "SIDECHAIN"};
+/* (v2.9) the LFO and the sidechain's settings: blob 3, after the lanes and the MIDI settings (a v2.8 blob 3 still loads) */
+#define MOD_MAGIC 0x444F4D46u                   /* "FMOD" */
+static struct { uint32_t magic; uint8_t lfo[4], sc[6], pad[2]; } fs_mod;   /* lfo: RATE DEPTH DEST SHAPE; sc: SRC TGT AMT ATK HOLD REL */
+static uint32_t side_bank;                      /* SIDECHAIN's knobs: 0 SOURCE TARGET AMOUNT RELEASE, 1 ATTACK HOLD */
+static void mod_default(void)
+{
+    static const uint8_t L[4] = {50, 0, LFO_CUT, LS_SINE}, S[6] = {0, 0, 0, 6, 20, 60};
+    memset(&fs_mod, 0, sizeof fs_mod);
+    fs_mod.magic = MOD_MAGIC;
+    memcpy(fs_mod.lfo, L, 4); memcpy(fs_mod.sc, S, 6);
+}
+static void mod_apply(void)                     /* (checked, then into the sound) */
+{
+    uint32_t k;
+    for (k = 0; k < 4u; k++) if (fs_mod.lfo[k] > 127u) fs_mod.lfo[k] = 0;
+    for (k = 0; k < 6u; k++) if (fs_mod.sc[k] > 127u) fs_mod.sc[k] = 0;
+    fs_mod.lfo[2] %= LFO_NDEST; fs_mod.lfo[3] %= LFO_NSHAPE; fs_mod.sc[0] %= SC_NSRC; fs_mod.sc[1] %= SC_NTGT;
+    fs_lfo_rate = fs_mod.lfo[0]; fs_lfo_depth = fs_mod.lfo[1]; fs_lfo_dest = fs_mod.lfo[2]; fs_lfo_shape = fs_mod.lfo[3];
+    fs_sc_src = fs_mod.sc[0]; fs_sc_tgt = fs_mod.sc[1]; fs_sc_amt = fs_mod.sc[2];
+    fs_sc_att = fs_mod.sc[3]; fs_sc_hold = fs_mod.sc[4]; fs_sc_rel = fs_mod.sc[5];
+}
+static uint32_t drum_keys;                      /* (v2.9) the keys play the drum kit (EDIT held on TONE) */
+static uint32_t glob_bank;                    /* GLOBAL's knobs: 0 KEY TEMPO MIDI IN CPU, 1 MIDI OUT THRU */
 #define NSOUNDPG 5u                             /* the pages SELECT walks */
 static const int8_t PAGE_P[4][4] = {
     {P_WAVE, P_DETUNE, P_SUB, P_CHORUS},
@@ -289,6 +331,7 @@ static const char *const FM_GONE[N_GONE] = {
     "FM OBIE SPLASH", "FM SID PWM", "FM GARUDA DREAM", "FM VILLAGE ORGAN", "FM NOSTRO SPLIT", "FM VECTOR FRONT"};
 #define V27_NPRESET 95u
 #define V27_GONE_AT 22u
+#define V28_NPRESET 64u
 static int six_key(const char *s, char *k)       /* after "FM " / "DX ": the first six letters, spaces aside */
 {
     int n = 0;
@@ -316,6 +359,7 @@ static void lane_remap(uint8_t *q, uint32_t on)  /* a synth lane's preset + 1, s
 {
     if (*q > on && *q <= on + NUSER) *q = (uint8_t)(*q - on + NPRESET);   /* a user slot */
     else if (*q && on == V27_NPRESET) *q = (uint8_t)(v27_index(*q - 1u) + 1u);
+    else if (*q && on >= V28_NPRESET && on < NPRESET) {}   /* (from v2.8 on, presets are only added at the end) */
     else if (*q) *q = 0;                         /* (the lane keeps its sound: only the name it shows) */
 }
 static void pat_remap(uint32_t on);
@@ -545,11 +589,16 @@ static void set_load(void)
         }
     }
     fs_lk_check();
-    {   /* blob 3: the lanes and (v2.7) the MIDI settings after them */
-        static uint8_t b3[sizeof fs_lane + sizeof fs_midi];
-        if (!blob_load(3, b3, sizeof b3)) {
+    {   /* blob 3: the lanes and (v2.7) the MIDI settings after them, (v2.9) then the LFO and the sidechain */
+        static uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod];
+        memset(b3, 0, sizeof b3);
+        mod_default();
+        if (!blob_load(3, b3, sizeof b3) || !blob_load(3, b3, sizeof fs_lane + sizeof fs_midi)) {
+            uint32_t mg;
             memcpy(&fs_lane, b3, sizeof fs_lane);
             memcpy(&fs_midi, b3 + sizeof fs_lane, sizeof fs_midi);
+            memcpy(&mg, b3 + sizeof fs_lane + sizeof fs_midi, 4);
+            if (mg == MOD_MAGIC) memcpy(&fs_mod, b3 + sizeof fs_lane + sizeof fs_midi, sizeof fs_mod);
             if (fs_midi.magic != FS_MIDI_MAGIC) { static const uint8_t DN[4] = {36, 38, 42, 39}; memset(&fs_midi, 0, sizeof fs_midi); fs_midi.magic = FS_MIDI_MAGIC; memcpy(fs_midi.note, DN, 4); }
         }
     }
@@ -585,6 +634,7 @@ static void set_apply(void)                      /* the settings into the sound 
     fs_dia_root = set.root;                      /* CHORD's IN KEY: the key and the scale */
     for (k = 0; k < SCALE[set.scale].n; k++) fs_dia_iv[k] = SCALE[set.scale].iv[k];
     fs_dia_n = SCALE[set.scale].n;
+    mod_apply();
 }
 
 /* ---- the keys */
@@ -714,6 +764,7 @@ static void draw_info(void)
     p = put(p, "  OCT "); p = put_u(p, set.oct);
     p = put(p, set.mode ? "  CHROM" : "  SCALE");
     if (set.arp) p = put(p, "  ARP");
+    if (drum_keys) p = put(p, "  DRUMS");
     strip_text(60, 18, &FONT_S, s, C_FAINT);
 }
 static void col(int32_t x, int32_t w, int32_t y, const char *name, const char *val, uint32_t v)   /* a knob's column */
@@ -758,6 +809,28 @@ static void draw_page(uint32_t pg)
                 put(put(put_u(s, pct), "%"), cpu1_ok ? " 2C" : " 1C");   /* (the second core: running or not) */
 #endif
                 v = pct * 127u / 100u;
+            }
+        } else if (pg == PG_LFO) {               /* (v2.9) RATE DEPTH DEST SHAPE */
+            static const char *const L[4] = {"RATE", "DEPTH", "DEST", "SHAPE"};
+            name = L[c];
+            v = fs_mod.lfo[c];
+            if (c == 0u) { uint32_t h = fs_lfo_hz_x100(); char *p = put_u(s, h / 100u); *p++ = '.'; *p++ = (char)('0' + h / 10u % 10u); *p++ = (char)('0' + h % 10u); put(p, "HZ"); }
+            else if (c == 1u) put_u(s, v);
+            else if (c == 2u) { put(s, LFO_DEST_NAME[v % LFO_NDEST]); v = v * 127u / (LFO_NDEST - 1u); }
+            else { put(s, LFO_SHAPE_NAME[v % LFO_NSHAPE]); v = v * 127u / (LFO_NSHAPE - 1u); }
+        } else if (pg == PG_SIDE) {              /* (v2.9) SOURCE TARGET AMOUNT RELEASE; SEL: ATTACK HOLD */
+            static const char *const S0[4] = {"SOURCE", "TARGET", "AMOUNT", "RELEASE"}, *const S1[4] = {"ATTACK", "HOLD", "", ""};
+            static const uint8_t I0[4] = {0, 1, 2, 5}, I1[4] = {3, 4, 0, 0};
+            uint32_t ix = side_bank ? I1[c] : I0[c];
+            if (side_bank && c >= 2u) continue;
+            name = side_bank ? S1[c] : S0[c];
+            v = fs_mod.sc[ix];
+            if (ix == 0u) { put(s, SC_SRC_NAME[v % SC_NSRC]); v = v * 127u / (SC_NSRC - 1u); }
+            else if (ix == 1u) { put(s, SC_TGT_NAME[v % SC_NTGT]); v = v * 127u / (SC_NTGT - 1u); }
+            else if (ix == 2u) { if (v) put_u(s, v); else put(s, "OFF"); }
+            else {                               /* the times, in ms (as sc_block works them out) */
+                uint32_t ms = ix == 3u ? v * v * 50u / 16129u : ix == 4u ? v * v * 250u / 16129u : 10u + v * v * 1000u / 16129u;
+                put(put_u(s, ms), "MS");
             }
         } else if (PAGE_P[pg][c] == -2) {        /* the engine */
             static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX"};
@@ -841,6 +914,22 @@ static void take_commit(void)
     g_set(t, (uint32_t)s, 1);
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
+}
+/* (v2.9) EDIT held on TONE: the keys play the kit, white keys KICK SNARE METAL PERC over and over; with REC armed and
+ * playing, a hit goes on the drum's step heard (the nearer one) */
+static void drum_key(uint32_t k)
+{
+    uint32_t t;
+    if (black_key(k)) return;
+    t = WHITE_OF[k] % 4u;
+    fs_drum_live |= (uint8_t)(1u << t);
+    if (rec_arm && fs_play && fs_gq >= 0) {
+        uint32_t d = g_div(t), q = (uint32_t)fs_gq, st = q / d, pos = ((q % d) * 1024u + fs_qfrac) / d, early = pos >= 512u;
+        uint32_t s = (st + early) % g_len();
+        g_set(t, s, 1);
+        if (early) fs_skip[t] = (int8_t)s;      /* (heard already: not again when the step comes) */
+        g_dirty = 1;
+    }
 }
 static void rec_on(uint32_t note)
 {
@@ -1422,6 +1511,7 @@ static void app_main(void)
                 }
                 continue;
             }
+            if (page != PG_GROOVE && drum_keys) { drum_key(k); continue; }
             if (page != PG_GROOVE) { key_down(k); continue; }
             if (!black_key(k)) {                 /* a step (of the page shown): on now; one already on goes off when
                                                   * let go, unless a knob locked something meanwhile */
@@ -1491,6 +1581,7 @@ static void app_main(void)
             else if (page == PG_MIX) { mix_bank = (mix_bank + 1u) % MIX_BANKS; mix_knob = 0; }   /* (the label: the old set's knob)
                                                   */
             else if (page == PG_GLOBAL) glob_bank ^= 1u;   /* GLOBAL: the MIDI OUT / THRU set */
+            else if (page == PG_SIDE) side_bank ^= 1u;     /* SIDECHAIN: ATTACK HOLD */
             else { set.mode ^= 1u; chg = 1; }
         }
         if (b & (1u << BTN_PLAY)) fs_play ^= 1u;  /* the groove, from any page */
@@ -1515,9 +1606,30 @@ static void app_main(void)
             for (k = 0; k < G_NS; k++) g_unlock(g_track, k);
             g_dirty = 1; say("CLEARED  ", G_TNAME[g_track]);
         }
-        if (b & (1u << BTN_EDIT)) page = page == PG_MIX ? PG_TONE : PG_MIX;   /* EDIT: the mixer */
-        if (b & (1u << BTN_LFO)) page = PG_FILTER;
-        if (b & (1u << BTN_ENV)) page = PG_ENV;
+        {   /* (v2.9) EDIT, LFO, ENV: a tap and a hold (0.6 s) each do their own:
+             *   EDIT  the mixer; held on TONE: the keys play the drum kit, or the synth again
+             *   LFO   the LFO; held: FILTER
+             *   ENV   ENVELOPE; held: SIDECHAIN */
+            static const uint8_t HB[3] = {BTN_EDIT, BTN_LFO, BTN_ENV};
+            static uint32_t hb_down, hb_done, hb_t[3];
+            uint32_t h;
+            for (h = 0; h < 3u; h++) {
+                uint32_t bit = 1u << HB[h], tap = 0, hold = 0;
+                if (h == 0u && page != PG_TONE) { if (b & bit) page = page == PG_MIX ? PG_TONE : PG_MIX; hb_down &= ~1u; continue; }
+                if (b & bit) { hb_down |= 1u << h; hb_done &= ~(1u << h); hb_t[h] = fm1_ms; }
+                if ((hb_down >> h & 1u) && !(hb_done >> h & 1u) && fm1_ms - hb_t[h] >= 600u) { hold = 1; hb_done |= 1u << h; }
+                if ((rel & bit) && (hb_down >> h & 1u)) { hb_down &= ~(1u << h); tap = !(hb_done >> h & 1u); }
+                if (h == 0u) {
+                    if (tap) page = PG_MIX;
+                    if (hold) {
+                        for (k = 0; k < 27u; k++) key_up(k);
+                        drum_keys ^= 1u;
+                        say(drum_keys ? "KEYS PLAY  " : "KEYS PLAY  SYNTH", drum_keys ? g_kit_name(fs_g.kit) : "");
+                    }
+                } else if (h == 1u) { if (tap) page = PG_LFO; if (hold) page = PG_FILTER; }
+                else { if (tap) page = PG_ENV; if (hold) page = PG_SIDE; }
+            }
+        }
         if (b & (1u << BTN_FX)) page = page == PG_FX ? PG_TAPE : PG_FX;      /* FX: the drop-ins, again: TAPE */
         if (b & (1u << BTN_GLO)) page = page == PG_GLOBAL ? PG_TONE : PG_GLOBAL;
         if (b & (1u << BTN_HOME)) page = PG_TONE;
@@ -1621,6 +1733,22 @@ static void app_main(void)
                 g_dirty = 1;
                 continue;
             }
+            if (page == PG_LFO) {                /* (v2.9) the LFO: RATE DEPTH, then DEST SHAPE a step a click */
+                uint8_t *p = &fs_mod.lfo[k];
+                if (k < 2u) *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);
+                else *p = (uint8_t)clampi((int32_t)*p + (e > 0 ? 1 : -1), 0, (k == 2u ? LFO_NDEST : LFO_NSHAPE) - 1);
+                mod_apply(); g_dirty = 1;
+                continue;
+            }
+            if (page == PG_SIDE) {               /* (v2.9) the sidechain */
+                static const uint8_t I0[4] = {0, 1, 2, 5}, I1[4] = {3, 4, 9, 9};
+                uint32_t ix = side_bank ? I1[k] : I0[k];
+                if (ix > 5u) continue;
+                if (ix < 2u) fs_mod.sc[ix] = (uint8_t)clampi((int32_t)fs_mod.sc[ix] + (e > 0 ? 1 : -1), 0, (ix ? SC_NTGT : SC_NSRC) - 1);
+                else fs_mod.sc[ix] = (uint8_t)clampi((int32_t)fs_mod.sc[ix] + e * 2, 0, 127);
+                mod_apply(); g_dirty = 1;
+                continue;
+            }
             if (page == PG_GLOBAL && !glob_bank) {
                 if (k == 0u) set.root = (uint8_t)(((int32_t)set.root + e) % 12 + 12) % 12;
                 else if (k == 1u) set.bpm = (uint8_t)clampi((int32_t)set.bpm + e, 40, 200);
@@ -1629,8 +1757,10 @@ static void app_main(void)
                 if (k == 0u) { fs_midi.och = (uint8_t)clampi((int32_t)fs_midi.och + e, 0, 16); midi_och = fs_midi.och; }
                 else if (k == 1u) fs_midi.thru = e > 0 ? 1u : 0u;
                 g_dirty = 1;
-            } else if (PAGE_P[page][k] == -2) { /* ENGINE: ANALOG / FM */
-                eng.live = (uint8_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1);
+            } else if (PAGE_P[page][k] == -2) { /* ENGINE: (v2.9) that engine's first preset, so the name and the sound agree */
+                uint32_t ne = (uint32_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1), i;
+                if (ne != eng.live)
+                    for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == ne) { load_preset(i); say(PRESET[i].name, ""); break; }
             } else if (PAGE_P[page][k] == P_WAVE && eng.live == 2u) {   /* DX: the next patch (its name for a moment) */
                 uint32_t pi = set.p[P_WAVE] * FS_DX_N / 128u;
                 pi = (uint32_t)clampi((int32_t)pi + (e > 0 ? 1 : -1), 0, FS_DX_N - 1);
@@ -1665,9 +1795,9 @@ static void app_main(void)
         fm1_led_key(BTN_OCT_DOWN, page == PG_GROOVE ? g_view > 0u : set.oct < 3u);
         fm1_led_key(BTN_OCT_UP, page == PG_GROOVE ? g_view < 3u : set.oct > 3u);
         fm1_led_key(BTN_SEL, page == PG_GROOVE ? g_bank != 0u : page == PG_FX ? fx_latch : page == PG_MIX ? mix_bank != 0u : set.mode);
-        fm1_led_key(BTN_EDIT, page == PG_MIX);
-        fm1_led_key(BTN_LFO, page == PG_FILTER);
-        fm1_led_key(BTN_ENV, page == PG_ENV);
+        fm1_led_key(BTN_EDIT, page == PG_MIX || (drum_keys && (fm1_ms & 512u)));   /* (the drum keys: a slow blink) */
+        fm1_led_key(BTN_LFO, page == PG_FILTER || page == PG_LFO);
+        fm1_led_key(BTN_ENV, page == PG_ENV || page == PG_SIDE);
         fm1_led_key(BTN_FX, page == PG_FX || page == PG_TAPE);
         fm1_led_key(BTN_GLO, page == PG_GLOBAL);
         fm1_led_key(BTN_HOME, page == PG_TONE);
@@ -1691,7 +1821,7 @@ static void app_main(void)
             ns ^= (uint32_t)pat_cur * 0x9E3779B1u;   /* (the groove's header: its pattern) */
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }
-        info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13;
+        info = set.root | set.scale << 4 | set.oct << 9 | set.mode << 12 | set.arp << 13 | drum_keys << 14;
         if (info != info_drawn) { info_drawn = info; draw_info(); }
         if (page == PG_GROOVE) {                 /* the grid (and the playhead), the track's four */
             const uint8_t *gb = (const uint8_t *)&fs_g;
@@ -1730,6 +1860,9 @@ static void app_main(void)
             if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22 ^ (glob_bank | (uint32_t)fs_midi.och << 1 | (uint32_t)fs_midi.thru << 6) * 0x9E3779B1u;   /* (the CPU figure, as it moves) */
             for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
             sig = sig * 31u + eng.live;
+            for (k = 0; k < 4u; k++) sig = sig * 31u + fs_mod.lfo[k];
+            for (k = 0; k < 6u; k++) sig = sig * 31u + fs_mod.sc[k];
+            sig = sig * 31u + side_bank;
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
         }
@@ -1740,7 +1873,7 @@ static void app_main(void)
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
             if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); blob_save(4, &eng, sizeof eng); dirty = 0; }
-            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); { static uint8_t b3[sizeof fs_lane + sizeof fs_midi]; memcpy(b3, &fs_lane, sizeof fs_lane); memcpy(b3 + sizeof fs_lane, &fs_midi, sizeof fs_midi); blob_save(3, b3, sizeof b3); } fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0;
+            if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); { static uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod]; memcpy(b3, &fs_lane, sizeof fs_lane); memcpy(b3 + sizeof fs_lane, &fs_midi, sizeof fs_midi); memcpy(b3 + sizeof fs_lane + sizeof fs_midi, &fs_mod, sizeof fs_mod); blob_save(3, b3, sizeof b3); } fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0;
                 if (pat_dirty) { pat_dirty = 0; if (pat_bank_save()) say("PATTERNS TOO FULL", ""); } }
             if (udirty || names_dirty) { user_blob_save(); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; names_dirty = 0; }
         }

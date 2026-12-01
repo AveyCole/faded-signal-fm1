@@ -260,6 +260,41 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, dxi; } fs_bank_t;
 static fs_bank_t fs_bk[4];
 static int32_t fs_vbend, fs_vpw;
+
+/* (v2.9) the LFO (the LFO page): moves the keys' sound's cutoff, pitch, level, wave, reso or pan; a value a sub-block */
+enum { LFO_CUT, LFO_PITCH, LFO_AMP, LFO_WAVE, LFO_RESO, LFO_PAN, LFO_NDEST };
+enum { LS_SINE, LS_TRI, LS_SAW, LS_SQR, LS_SH, LFO_NSHAPE };
+static const char *const LFO_DEST_NAME[LFO_NDEST] = {"CUTOFF", "PITCH", "LEVEL", "WAVE", "RESO", "PAN"};
+static const char *const LFO_SHAPE_NAME[LFO_NSHAPE] = {"SINE", "TRI", "SAW", "SQUARE", "S+H"};
+static volatile uint8_t fs_lfo_rate = 50, fs_lfo_depth, fs_lfo_dest, fs_lfo_shape;
+static uint32_t lfo_ph;
+static int32_t lfo_sh, fs_lfo_d;                 /* the S+H's value; the depth, Q15 */
+static int32_t fs_lfo_v[256u / FS_CTL + 1u];    /* this block's, Q15 (-depth .. depth) */
+static uint32_t fs_lfo_hz_x100(void)             /* 0.05 .. ~20 Hz, x 100 (the page) */
+{
+    return (uint32_t)(((uint64_t)5u * pitch_q16((int32_t)fs_lfo_rate * 3322)) >> 16);
+}
+static void lfo_block(uint32_t n)
+{
+    const uint32_t inc = (uint32_t)(((uint64_t)4870u * pitch_q16((int32_t)fs_lfo_rate * 3322)) >> 16) * FS_CTL;
+    uint32_t c, nc = (n + FS_CTL - 1u) / FS_CTL;
+    fs_lfo_d = fs_lfo_depth * 258;
+    for (c = 0; c < nc; c++) {
+        int32_t x, t = (int32_t)(lfo_ph >> 16) - 32768;
+        uint32_t was = lfo_ph;
+        switch (fs_lfo_shape) {
+        case LS_TRI: x = (t < 0 ? -t : t) * 2 - 32768; break;
+        case LS_SAW: x = t; break;
+        case LS_SQR: x = lfo_ph < 0x80000000u ? 32767 : -32767; break;
+        case LS_SH: x = lfo_sh; break;
+        default: x = fs_sin(lfo_ph); break;
+        }
+        if (x > 32767) x = 32767;
+        fs_lfo_v[c] = fs_lfo_depth ? (x * fs_lfo_d) >> 15 : 0;
+        lfo_ph += inc;
+        if (lfo_ph < was) lfo_sh = (int32_t)(fs_xr() & 0xFFFFu) - 32768;   /* (a new value each cycle) */
+    }
+}
 static uint32_t fs_vn;
 static int32_t syn1_l[256], syn1_r[256];        /* core 1's half */
 static uint32_t vxr(fs_voice_t *v) { uint32_t r = v->rng ? v->rng : 0x2545F491u ^ (uint32_t)(uintptr_t)v; r ^= r << 13; r ^= r >> 17; r ^= r << 5; v->rng = r; return r; }
@@ -292,19 +327,24 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
                 uint32_t p1 = v->ph1, p2 = v->ph2, p3 = v->ph3, p4 = v->ph4, p5 = v->ph5, inc4 = 0, inc5 = 0;
                 int32_t idx = 0;
                 uint8_t st = v->stage;
+                const int32_t lv = v->bank == 0u ? fs_lfo_v[b / FS_CTL] : 0;   /* (v2.9) the LFO: the keys' sound */
+                const uint32_t ld = lv ? fs_lfo_dest : LFO_NDEST;
+                int32_t wv = wave, kq = k_q16;
+                if (ld == LFO_WAVE) { wv += lv * 2; wv = wv < 0 ? 0 : wv > ONE ? ONE : wv; }
+                else if (ld == LFO_RESO) { kq -= lv * 2; kq = kq < 4000 ? 4000 : kq > 131072 ? 131072 : kq; }
                 v->drift += (v->drift_t - v->drift) >> 9;
                 if ((vxr(v) & 255u) == 0u) v->drift_t = (int32_t)(vxr(v) % 213u) - 106;
-                inc1 = (uint32_t)(((uint64_t)base_inc * pitch_q16(bend + v->slop + v->drift)) >> 16);
+                inc1 = (uint32_t)(((uint64_t)base_inc * pitch_q16(bend + v->slop + v->drift + (ld == LFO_PITCH ? (lv * 3) >> 1 : 0))) >> 16);
                 inc2 = (uint32_t)(((uint64_t)inc1 * det_q16) >> 16);
                 inc3 = inc1 >> 1;
                 dt1 = (int32_t)(inc1 >> 16); dt2 = (int32_t)(inc2 >> 16);
                 /* the cutoff: base, the envelope, key tracking (sqrt(f / 261.6): half a semitone a semitone) */
-                cut = cut0 + (int32_t)(((int64_t)env_amt * (env >> 12)) >> 16) + ((int32_t)v->note - 60) * 128 + v->bright;
+                cut = cut0 + (int32_t)(((int64_t)env_amt * (env >> 12)) >> 16) + ((int32_t)v->note - 60) * 128 + v->bright + (ld == LFO_CUT ? (lv * 3) >> 3 : 0);   /* (LFO: +-4 octaves) */
                 if (cut < (15 << 8) + 128) cut = (15 << 8) + 128;
                 if (cut > (139 << 8)) cut = 139 << 8;
                 f = cut & 255;
                 g = FS_SVF_G[cut >> 8] + (((FS_SVF_G[(cut >> 8) + 1] - FS_SVF_G[cut >> 8]) * f) >> 8);
-                a1 = (int32_t)((0x80000000u / (uint32_t)(ONE + mul16(g, g + k_q16))) << 1);   /* 1 / (1 + g (g + k)) */
+                a1 = (int32_t)((0x80000000u / (uint32_t)(ONE + mul16(g, g + kq))) << 1);   /* 1 / (1 + g (g + k)) */
                 a2 = mul16(g, a1);
                 a3 = mul16(g, a2);
                 {   /* the envelope once a block (the same curve, m samples at a time), ramped across it */
@@ -316,6 +356,9 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
                     de15 = ((env >> 13) - e15) / mm;
                 }
                 gle = mul16(gain, v->gl); gre = mul16(gain, v->gr);   /* x 0.2 (x a groove note's level) and the pan */
+                if (ld == LFO_AMP) { int32_t a = ONE - (fs_lfo_d - lv); gle = mul16(gle, a); gre = mul16(gre, a); }
+                else if (ld == LFO_PAN) { gle = mul16(gle, ONE - lv); gre = mul16(gre, ONE + lv); }
+                if (fs_sc_mask >> v->bank & 1u) { gle = mul16(gle, fs_sc_g[b]); gre = mul16(gre, fs_sc_g[b]); }   /* the sidechain */
                 if (dx) {                               /* DX: MSFA's note, its own envelopes only (no filter, no ours): */
                     int32_t pk = 0;                     /* the voice ends when it's let go and its sound has faded */
                     fs_dx_block(vi, bk[v->bank].dxi, v->note, st == 2u, bend, bk[v->bank].fmamt, dx_out);
@@ -342,11 +385,11 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
                     t1 = (int32_t)(p1 >> 16); t2 = (int32_t)(p2 >> 16);
                     s1 = t1 + t1 - ONE - BLEP(t1, dt1);
                     s2 = t2 + t2 - ONE - BLEP(t2, dt2);
-                    if (wave) {                             /* (saw only: no pulse to work out) */
+                    if (wv) {                               /* (saw only: no pulse to work out) */
                         int32_t u1, u2;
                         q = (t1 + pw) & 0xFFFF; u1 = s1 - (q + q - ONE - BLEP(q, dt1));
                         q = (t2 + pw) & 0xFFFF; u2 = s2 - (q + q - ONE - BLEP(q, dt2));
-                        o = ((s1 + mul16(u1 - s1, wave)) + (s2 + mul16(u2 - s2, wave))) >> 1;
+                        o = ((s1 + mul16(u1 - s1, wv)) + (s2 + mul16(u2 - s2, wv))) >> 1;
                     } else
                         o = (s1 + s2) >> 1;
                     if (sub) {
@@ -398,6 +441,7 @@ static void fs_audio(int32_t *out, uint32_t n)
     }
     if (n > 256u) n = 256u;
     for (i = 0; i < n; i++) syn_l[i] = syn_r[i] = 0;
+    lfo_block(n);
     fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
 
     {   /* ---- the voices: half on core 1 (when it runs), half here; then its half added in */
