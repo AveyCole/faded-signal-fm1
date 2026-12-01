@@ -289,10 +289,12 @@ static char uname[NUSER][NAME_N], sname[8][NAME_N];
  * whole keyboard is chords. Blob 1, after the names. */
 #define NCHORDMAP 8u
 #define NMAPKEY 27u
-#define CHORDMAP_MAGIC 0x504D4843u               /* "CHMP" */
-#define CHORDMAP_INKEY 17u
+#define CHORDMAP_MAGIC 0x504D4844u               /* "CHMQ" (3.5.10): 26 chord types, IN KEY is 127, a stable sentinel */
+#define CHORDMAP_MAGIC_OLD 0x504D4843u           /* "CHMP" (3.5.8): 17 types, IN KEY was 17 — migrated on load */
+#define CHORDMAP_INKEY 127u
 typedef struct { char name[NAME_N]; uint8_t scale, root, key_root[NMAPKEY], key_type[NMAPKEY]; } chordmap_t;
 static struct { uint32_t magic; chordmap_t map[NCHORDMAP]; } chordbank;
+static volatile uint8_t chordmaps_dirty;   /* a chord map changed (or was migrated): blob 1 (with the names) needs saving */
 static void chordbank_default(void)
 {
     uint32_t i, k;
@@ -741,7 +743,13 @@ static void set_load(void)
         if (!blob_load(1, b1, sizeof b1)) {
             memcpy(&user, b1, sizeof user); memcpy(uname, b1 + sizeof user, sizeof uname); memcpy(sname, b1 + sizeof user + sizeof uname, sizeof sname);
             memcpy(&chordbank, b1 + sizeof user + sizeof uname + sizeof sname, sizeof chordbank);
-            if (chordbank.magic != CHORDMAP_MAGIC) chordbank_default();
+            if (chordbank.magic == CHORDMAP_MAGIC_OLD) {   /* (3.5.10) a 3.5.8 bank: its IN KEY was 17, now a real chord (ADD9) */
+                uint32_t i2, k2;
+                for (i2 = 0; i2 < NCHORDMAP; i2++) for (k2 = 0; k2 < NMAPKEY; k2++)
+                    if (chordbank.map[i2].key_type[k2] == 17u) chordbank.map[i2].key_type[k2] = CHORDMAP_INKEY;
+                chordbank.magic = CHORDMAP_MAGIC;
+                chordmaps_dirty = 1;   /* saved back in the new format on the next blob-1 save */
+            } else if (chordbank.magic != CHORDMAP_MAGIC) chordbank_default();
         } else if (!blob_load(1, b1o, sizeof b1o)) {
             memcpy(&user, b1o, sizeof user); memcpy(uname, b1o + sizeof user, sizeof uname); memcpy(sname, b1o + sizeof user + sizeof uname, sizeof sname);
         } else if (blob_load(1, &user, sizeof user)) user.ver = 0;
@@ -960,10 +968,11 @@ static int chord_name(char *s)
         uint32_t maj = H(4), min = H(3) && !maj, b5 = H(6) && !H(7), s5 = H(8) && !H(7), b7 = H(10), M7 = H(11), d7 = H(9) && min && b5 && !b7;
         uint32_t nine = H(2) && (maj || min), b9 = H(1);
         if (maj && s5) q = M7 ? "MAJ7#5" : b7 ? "7#5" : "AUG";
-        else if (maj) q = M7 ? (nine ? "MAJ9" : "MAJ7") : b7 ? (nine ? "9" : "7") : nine ? "ADD9" : "";
+        else if (maj) q = M7 ? (nine ? "MAJ9" : "MAJ7") : b7 ? (nine ? "9" : (b5 ? "7B5" : "7")) : nine ? (H(9) ? "6/9" : "ADD9") : (H(9) ? "6" : "");
         else if (min && b5) q = d7 ? "DIM7" : b7 ? "M7B5" : "DIM";
-        else if (min) q = M7 ? "MMAJ7" : b7 ? (nine ? "M9" : "M7") : nine ? "MADD9" : "M";
+        else if (min) q = M7 ? "MMAJ7" : b7 ? (nine ? "M9" : "M7") : nine ? (H(9) ? "M6/9" : "MADD9") : (H(9) ? "M6" : "M");
         else if (H(5) && H(7)) q = b7 ? "7SUS4" : "SUS4";
+        else if (H(5) && H(2)) q = b7 ? "9SUS4" : "SUS4";
         else if (H(2) && H(7)) q = b7 ? "7SUS2" : "SUS2";
         else return 0;
         s = put(put(s, NOTE_NAME[r]), q);
@@ -2014,7 +2023,6 @@ static int sr_src(void)
     return 0;
 }
 static volatile uint8_t names_dirty;
-static volatile uint8_t chordmaps_dirty;   /* (3.5.7) a chord map changed: blob 1 (with the names) needs saving */
 static void user_blob_save(void)                 /* blob 1: the sounds, then the names, then the chord maps */
 {
     static uint8_t b1[sizeof user + sizeof uname + sizeof sname + sizeof chordbank];
@@ -2045,7 +2053,7 @@ static uint32_t names_ext(const uint8_t *p, uint32_t n, uint8_t *o, uint32_t w)
         for (k = 0; k < NAME_N; k++) m->name[k] = (char)(p[5 + k] & 0x7F);
         m->scale = p[17] % NSCALE; m->root = p[18] % 12u;
         for (k = 0; k < NMAPKEY; k++) m->key_root[k] = p[19 + k] % 12u;
-        for (k = 0; k < NMAPKEY; k++) m->key_type[k] = p[46 + k] % (FS_NCHORD + 1u);
+        for (k = 0; k < NMAPKEY; k++) { uint8_t t = p[46 + k]; m->key_type[k] = (t == CHORDMAP_INKEY) ? CHORDMAP_INKEY : t % FS_NCHORD; }
         chordbank.magic = CHORDMAP_MAGIC;
         chordmaps_dirty = 1;
         o[w++] = 0;

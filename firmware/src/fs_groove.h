@@ -553,10 +553,13 @@ static uint32_t fs_step_len(uint32_t t, uint32_t s)
     if (!l) l = fs_g.deflen[t - M_HEX];
     return l < 1u ? 1u : l > G_NS ? G_NS : l;
 }
-#define FS_NCHORD 17u
+#define FS_NCHORD 26u
 static const int8_t FS_CHORDS[FS_NCHORD][4] = {
     {0, 4, 7, 12}, {0, 3, 7, 12}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 4, 7, 10}, {0, 2, 7, 12}, {0, 5, 7, 12}, {0, 3, 10, 14},
-    {0, 4, 7, 14}, {0, 4, 10, 14}, {0, 4, 7, 9}, {0, 3, 7, 9}, {0, 3, 6, 9}, {0, 4, 8, 12}, {0, 3, 6, 10}, {0, 5, 7, 10}, {0, 4, 8, 11}};
+    {0, 4, 11, 14}, {0, 4, 10, 14}, {0, 4, 7, 9}, {0, 3, 7, 9}, {0, 3, 6, 9}, {0, 4, 8, 12}, {0, 3, 6, 10}, {0, 5, 7, 10}, {0, 4, 8, 11},
+    {0, 4, 7, 14}, {0, 3, 7, 14}, {0, 4, 9, 14}, {0, 3, 9, 14}, {0, 3, 6, 12}, {0, 2, 7, 10}, {0, 4, 8, 10}, {0, 4, 6, 10}, {0, 5, 10, 14}};
+/* (3.5.10) the types, in order: MAJ MIN MAJ7 MIN7 DOM7 SUS2 SUS4 MIN9 MAJ9 DOM9 MAJ6 MIN6 DIM7 AUG M7B5 7SUS4 MAJ7#5
+ * ADD9 MADD9 6/9 M6/9 DIM 7SUS2 7#5 7B5 9SUS4 */
 static const char *const FS_CHORD_NAME[9] = {"MAJ", "MIN", "MAJ7", "MIN7", "DOM7", "SUS2", "SUS4", "MIN9", "IN KEY"};
 static uint32_t fs_chord(int32_t root, uint32_t shape, int32_t *out)   /* the SHAPE's chord: 4 or 5 notes */
 {

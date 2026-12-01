@@ -51,11 +51,36 @@ int main(void)
             printf("FAIL: unassigned key scale chord got %d %d %d %d %d\n", c0, c1, c2, c3, c4); fails++;
         } else printf("PASS: unassigned key falls back to the scale chord\n");
     }
-    /* the new voicings: MAJ9 and DIM7 */
-    if (FS_CHORDS[8][0] != 0 || FS_CHORDS[8][1] != 4 || FS_CHORDS[8][2] != 7 || FS_CHORDS[8][3] != 14) { puts("FAIL: MAJ9 voicing"); fails++; }
-    else printf("PASS: MAJ9 = 0 4 7 14\n");
+    /* the new voicings: MAJ9 and DIM7. MAJ9 is 0 4 11 14 (root, 3rd, 7th, 9th): the 5th is dropped like the
+     * other 9ths, and the 7th is what makes it a maj9 — 0 4 7 14 was an add9 (no 7th), which is why the
+     * screen named it ADD9. */
+    if (FS_CHORDS[8][0] != 0 || FS_CHORDS[8][1] != 4 || FS_CHORDS[8][2] != 11 || FS_CHORDS[8][3] != 14) { puts("FAIL: MAJ9 voicing"); fails++; }
+    else printf("PASS: MAJ9 = 0 4 11 14\n");
     if (FS_CHORDS[12][0] != 0 || FS_CHORDS[12][1] != 3 || FS_CHORDS[12][2] != 6 || FS_CHORDS[12][3] != 9) { puts("FAIL: DIM7 voicing"); fails++; }
     else printf("PASS: DIM7 = 0 3 6 9\n");
+    /* (3.5.10) the new voicings: ADD9 MADD9 6/9 M6/9 DIM 7SUS2 7#5 7B5 9SUS4, and IN KEY is a stable 127 */
+    if (FS_NCHORD != 26u) { printf("FAIL: FS_NCHORD %u, want 26\n", FS_NCHORD); fails++; }
+    else printf("PASS: 26 chord types\n");
+    if (FS_CHORDS[17][0] != 0 || FS_CHORDS[17][1] != 4 || FS_CHORDS[17][2] != 7 || FS_CHORDS[17][3] != 14) { puts("FAIL: ADD9 voicing"); fails++; }
+    else printf("PASS: ADD9 = 0 4 7 14\n");
+    if (FS_CHORDS[18][0] != 0 || FS_CHORDS[18][1] != 3 || FS_CHORDS[18][2] != 7 || FS_CHORDS[18][3] != 14) { puts("FAIL: MADD9 voicing"); fails++; }
+    else printf("PASS: MADD9 = 0 3 7 14\n");
+    if (FS_CHORDS[19][0] != 0 || FS_CHORDS[19][1] != 4 || FS_CHORDS[19][2] != 9 || FS_CHORDS[19][3] != 14) { puts("FAIL: 6/9 voicing"); fails++; }
+    else printf("PASS: 6/9 = 0 4 9 14\n");
+    if (FS_CHORDS[20][0] != 0 || FS_CHORDS[20][1] != 3 || FS_CHORDS[20][2] != 9 || FS_CHORDS[20][3] != 14) { puts("FAIL: M6/9 voicing"); fails++; }
+    else printf("PASS: M6/9 = 0 3 9 14\n");
+    if (FS_CHORDS[21][0] != 0 || FS_CHORDS[21][1] != 3 || FS_CHORDS[21][2] != 6 || FS_CHORDS[21][3] != 12) { puts("FAIL: DIM voicing"); fails++; }
+    else printf("PASS: DIM = 0 3 6 12\n");
+    if (FS_CHORDS[22][0] != 0 || FS_CHORDS[22][1] != 2 || FS_CHORDS[22][2] != 7 || FS_CHORDS[22][3] != 10) { puts("FAIL: 7SUS2 voicing"); fails++; }
+    else printf("PASS: 7SUS2 = 0 2 7 10\n");
+    if (FS_CHORDS[23][0] != 0 || FS_CHORDS[23][1] != 4 || FS_CHORDS[23][2] != 8 || FS_CHORDS[23][3] != 10) { puts("FAIL: 7#5 voicing"); fails++; }
+    else printf("PASS: 7#5 = 0 4 8 10\n");
+    if (FS_CHORDS[24][0] != 0 || FS_CHORDS[24][1] != 4 || FS_CHORDS[24][2] != 6 || FS_CHORDS[24][3] != 10) { puts("FAIL: 7B5 voicing"); fails++; }
+    else printf("PASS: 7B5 = 0 4 6 10\n");
+    if (FS_CHORDS[25][0] != 0 || FS_CHORDS[25][1] != 5 || FS_CHORDS[25][2] != 10 || FS_CHORDS[25][3] != 14) { puts("FAIL: 9SUS4 voicing"); fails++; }
+    else printf("PASS: 9SUS4 = 0 5 10 14\n");
+    if (CHORDMAP_INKEY != 127u) { printf("FAIL: CHORDMAP_INKEY %u, want 127\n", CHORDMAP_INKEY); fails++; }
+    else printf("PASS: IN KEY is 127 (stable, survives new types)\n");
     printf(fails ? "CHORDMAP TEST: %d FAILURES\n" : "CHORDMAP TEST: all pass\n", fails);
     return fails;
 }

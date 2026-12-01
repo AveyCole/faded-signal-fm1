@@ -54,7 +54,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 </head>
 <body>
 <div id="wrap">
-<div id="banner"><h1>chord maps</h1><div class="sub">the whole keyboard is chords &nbsp;::&nbsp; for faded signal 3.5.8+</div></div>
+<div id="banner"><h1>chord maps</h1><div class="sub">the whole keyboard is chords &nbsp;::&nbsp; for faded signal 3.6+</div></div>
 <div id="nav"><a href="./">install</a> <a href="names.html">names</a> <a href="kit.html">drum kit</a> <a href="manual.html">manual</a> <a href="https://github.com/AveyCole/faded-signal-fm1">source</a></div>
 
 <div class="entry"><div class="date">step one ~ read them from the fm-1</div><div class="body">
@@ -66,7 +66,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 <div class="entry"><div class="date">step two ~ build your maps</div><div class="body">
   <h2>eight custom scales, the whole keyboard chords</h2>
-  Pick a note and a chord for it — maj, min, maj7, min7, dom7, sus2, sus4, min9, maj9, dom9, maj6, min6, dim7, aug, m7b5, 7sus4, maj7#5, or in key — then drag the chord onto any key below, or tap the chord and tap the key. A key with no chord plays the scale's chord on its degree. On the FM-1, turn ALGORITHM past the 18 built-in scales to reach your maps; the screen shows the map's name.
+  Pick a note and a chord for it — maj, min, maj7, min7, dom7, sus2, sus4, min9, maj9, dom9, maj6, min6, dim7, aug, m7b5, 7sus4, maj7#5, add9, madd9, 6/9, m6/9, dim, 7sus2, 7#5, 7b5, 9sus4, or in key — then drag the chord onto any key below, or tap the chord and tap the key. A key with no chord plays the scale's chord on its degree. On the FM-1, turn ALGORITHM past the 18 built-in scales to reach your maps; the screen shows the map's name.
   <div id="maps"></div>
   <div style="margin-top:8px"><button id="save" disabled>save changed maps</button></div>
   <div class="mood">Each map is saved on the FM-1 as soon as you press save; nothing restarts. A map with no name shows its base scale instead. Tap a key that already has a chord to clear it back to the scale chord.</div>
@@ -85,8 +85,8 @@ const SCALES = [
   ["MAJ PENT", [0,2,4,7,9]], ["MIN PENT", [0,3,5,7,10]], ["BLUES", [0,3,5,6,7,10]],
   ["HIRAJOSHI", [0,2,3,7,8]], ["IN SEN", [0,1,5,7,10]], ["WHOLE TONE", [0,2,4,6,8,10]]];
 const NOTES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
-const CHORDS = ["MAJ","MIN","MAJ7","MIN7","DOM7","SUS2","SUS4","MIN9","MAJ9","DOM9","MAJ6","MIN6","DIM7","AUG","M7b5","7SUS4","MAJ7#5","IN KEY"];
-const INKEY = 17;
+const CHORDS = ["MAJ","MIN","MAJ7","MIN7","DOM7","SUS2","SUS4","MIN9","MAJ9","DOM9","MAJ6","MIN6","DIM7","AUG","M7b5","7SUS4","MAJ7#5","ADD9","MADD9","6/9","M6/9","DIM","7SUS2","7#5","7B5","9SUS4"];
+const INKEY = 127;                                              // the unassigned key: the scale's own chord (a stable sentinel, not the chord count)
 // the FM-1's 27 keys (F3..G5): white key index left of each key, and whether it is black
 const WHITE_OF = [0,0,1,1,2,2,3,4,4,5,5,6,7,7,8,8,9,9,10,11,11,12,12,13,14,14,15];
 const BLACK_KEY = k => (0x54A >> ((53 + k) % 12)) & 1;
@@ -149,7 +149,7 @@ async function withFm1(fn) {
   finally { if (dev) dev.link.close(); $("read").disabled = false; refresh(); }
 }
 
-function chordLabel(root, type) { return type >= INKEY ? "" : NOTES[root] + CHORDS[type].toLowerCase().replace("maj", "maj").replace("min", "min"); }
+function chordLabel(root, type) { return type === INKEY ? "" : NOTES[root] + CHORDS[type].toLowerCase().replace("maj", "maj").replace("min", "min"); }
 function degreeNote(m, d) { const iv = SCALES[m.scale][1]; return NOTES[(m.root + iv[d % iv.length]) % 12]; }
 function mapState(idx) {
   const name = clean($(`nm_${idx}`).value);
@@ -168,7 +168,7 @@ function renderPalette(idx) {
   for (let d = 0; d < iv.length; d++) {
     const nt = degreeNote(m, d), root = (m.root + iv[d]) % 12;
     const box = document.createElement("span"); box.className = "deg"; box.draggable = true;
-    const sel = CHORDS.map((c, i) => `<option value="${i}">${c}</option>`).join("");
+    const sel = CHORDS.map((c, i) => `<option value="${i}">${c}</option>`).join("") + `<option value="${INKEY}">IN KEY</option>`;
     box.innerHTML = `<span class="nt">${nt}</span><select id="ch_${idx}_${d}" aria-label="chord for ${nt}">${sel}</select>`;
     const dd = box.querySelector("select");
     dd.addEventListener("change", () => { pickChord(idx, d, root, +dd.value, box); });
@@ -179,7 +179,7 @@ function renderPalette(idx) {
 }
 function pickChord(idx, d, root, type, box) {
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
-  if (type >= INKEY) { sel = null; return; }
+  if (type === INKEY) { sel = null; return; }
   sel = { map: idx, root, type };
   if (box) box.classList.add("sel");
   log(`picked ${NOTES[root]} ${CHORDS[type]} — drop it on a key, or tap a key`);
@@ -283,7 +283,7 @@ $("read").addEventListener("click", () => withFm1(async dev => {
     for (let k = 0; k < NAME_N && r[6 + k]; k++) name += String.fromCharCode(r[6 + k]);
     const key_root = [], key_type = [];
     for (let k = 0; k < NKEY; k++) key_root.push(r[20 + k] % 12);
-    for (let k = 0; k < NKEY; k++) key_type.push(r[47 + k] % (CHORDS.length));
+    for (let k = 0; k < NKEY; k++) key_type.push(r[47 + k] === INKEY ? INKEY : r[47 + k] % CHORDS.length);
     list.push({ idx: i, name, scale: r[18] % SCALES.length, root: r[19] % 12, key_root, key_type });
   }
   have = list; show(list);
