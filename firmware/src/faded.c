@@ -54,11 +54,16 @@ static void app_audio(int32_t *out, uint32_t n)
     fs_audio(out, n);
 #ifndef DINGHY_HOST
     us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
-    render_pct = (render_pct * 7u + us * 100u / (n * 1000u / 44u)) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
+    fs_render_raw = us * 100u / (n * 1000u / 44u);   /* the block's raw %, for the note-on gate */
+    render_pct = (render_pct * 7u + fs_render_raw) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
+    /* the load level (3.2): 2 when the render passes 88%, 1 from 79% (unchanged below that) */
+    if (render_pct >= 79u) fs_load = render_pct > 88u ? 2u : 1u;
     /* the governor: fewer voices may start while the render nears the block's time, more again once it's light */
-    if (render_pct > 85u && fs_vmax > FS_NV_MIN) fs_vmax--;
-    else if (render_pct < 70u && fs_vmax < (cpu1_ok ? FS_NV : 10u)) fs_vmax++;
+    if (render_pct > 80u && fs_vmax > FS_NV_MIN) fs_vmax--;
+    else if (render_pct < 65u && fs_vmax < (cpu1_ok ? FS_NV : 10u)) fs_vmax++;
     else if (!cpu1_ok && fs_vmax > 10u) fs_vmax = 10u;
+    /* a block that ran over: fade its two quietest tails and lower the cap by two */
+    if (fs_render_raw > 85u) { fs_shed_tails(); if (fs_vmax > FS_NV_MIN + 1u) fs_vmax -= 2u; }
 #endif
 }
 
@@ -239,7 +244,7 @@ static struct {
 #define ENG_MAGIC 0x4E455346u                   /* "FSEN" */
 /* pad: (v2.4) the keys' preset's name, hashed (16 bits), and how many factory presets there were: so a save finds its
  * preset again after the list grows (it is kept by its place in the list). 0 0 0: an older save */
-static struct { uint32_t magic; uint8_t live, user[NUSER]; uint8_t pad[3]; } eng = {ENG_MAGIC, 0, {0}, {0}};
+static struct { uint32_t magic; uint8_t live, user[NUSER]; uint8_t glide, pad[2]; } eng = {ENG_MAGIC, 0, {0}, 0, {0}};   /* glide: (3.2) the keys' GLIDE (GLOBAL, SEL, 4th knob) */
 static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
 static uint32_t nsounds(void) { return NPRESET + NUSER; }
 static int is_user(uint32_t i) { return i >= NPRESET && i < NPRESET + NUSER; }
@@ -411,6 +416,7 @@ static pat_t pat[NPAT];
 #define LK7_BYTES (G_NT7 * G_NS * G_NLK)
 #define PAT7_SIZE (sizeof(fs_groove_v3_t) + LK7_BYTES + STX7_SIZE)
 static fs_groove_v3_t cv_g7 __attribute__((section(".pool")));   /* (a v2.8 groove on its way in) */
+static fs_groove_v4_t cv_g4 __attribute__((section(".pool")));   /* (a v3.1 groove on its way in) */
 static void pat_from7(pat_t *p)
 {
     uint8_t *b = (uint8_t *)p;
@@ -421,6 +427,18 @@ static void pat_from7(pat_t *p)
     g_lk_widen(b + olk);
     memcpy(&cv_g7, b, g7);
     g_groove_from_v3(&p->g, &cv_g7);
+}
+/* (3.2) a pattern as v3.1 saved it: its groove (G_VER 4), locks, step settings; shifted in place to pat_t */
+#define PAT4_SIZE (sizeof(fs_groove_v4_t) + G_NT * G_NS * G_NLK + sizeof fs_stx)
+static void pat_from4(pat_t *p, uint8_t space)
+{
+    uint8_t *b = (uint8_t *)p;
+    const uint32_t g4 = sizeof(fs_groove_v4_t), lk = G_NT * G_NS * G_NLK;
+    const uint32_t olk = (uint32_t)(p->lk[0][0] - b), ostx = (uint32_t)(p->stx - b);
+    memmove(b + ostx, b + g4 + lk, sizeof fs_stx);   /* from the back: the step settings, then the locks */
+    memmove(b + olk, b + g4, lk);
+    memcpy(&cv_g4, b, g4);
+    g_groove_from_v4(&p->g, &cv_g4, space);
 }
 static volatile uint8_t pat_cur, pat_used = 1u, pat_chain, pat_rep = 1u, pat_loops, pat_lock, pat_moved;
 static volatile int8_t pat_next = -1;
@@ -517,6 +535,7 @@ static int uk_run(void)                          /* until the targets are full: 
 /* the patterns not playing, over a power-off: blobs 6 and 7, packed (a bank too full for them is not kept) */
 #define PB_MAGIC 0x42505346u                    /* "FSPB": (v2.6 .. v2.8) 7 tracks */
 #define PB9_MAGIC 0x39505346u                   /* "FSP9": (v2.9) 9 tracks */
+#define PB5_MAGIC 0x35505346u                   /* "FSP5": (3.2) 9 tracks, WARP / sends / GLIDE */
 typedef struct { uint8_t cur, used, chain, rep; } pat_hdr_t;
 static uint8_t pb_buf[SECTOR_MAX] __attribute__((section(".pool")));
 static uint32_t pb_n, pb_part;
@@ -535,7 +554,7 @@ static void pb_sink(uint8_t b)
 static int pat_bank_save(void)
 {
     pat_hdr_t h = {pat_cur, pat_used, pat_chain, pat_rep};
-    uint32_t i, m = PB9_MAGIC;
+    uint32_t i, m = PB5_MAGIC;
     memcpy(pb_buf, &m, 4); pb_buf[4] = 1; pb_buf[5] = pb_buf[6] = pb_buf[7] = 0;
     pb_n = 8; pb_part = 0; pb_bad = 0; pk_sink = pb_sink; pk_nl = pk_nz = 0;
     pk_bytes(&h, sizeof h); pk_end();
@@ -560,7 +579,7 @@ static void pat_bank_load(void)                  /* at power-on, after the groov
     pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1;
     if (blob_load(6, pb_buf, SECTOR_MAX)) goto done;
     memcpy(&m, pb_buf, 4);
-    if ((m != PB_MAGIC && m != PB9_MAGIC) || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
+    if ((m != PB_MAGIC && m != PB9_MAGIC && m != PB5_MAGIC) || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
     pr_parts = pb_buf[4]; pr_part = 0; pr_n = 8; uk_src = pb_src;
     d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
     if (uk_run() || h.cur >= NPAT || !(h.used >> h.cur & 1u) || h.chain >= NPAT || h.rep < 1u || h.rep > 8u) goto done;
@@ -569,6 +588,12 @@ static void pat_bank_load(void)                  /* at power-on, after the groov
             d[0] = (uint8_t *)&pat[i]; len[0] = PAT7_SIZE; uk_to(d, len, 1);
             if (uk_run()) goto done;
             pat_from7(&pat[i]);
+        }
+    } else if (m == PB9_MAGIC) {                 /* (v3.1's: each pattern read as it was, then shifted) */
+        for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) {
+            d[0] = (uint8_t *)&pat[i]; len[0] = PAT4_SIZE; uk_to(d, len, 1);
+            if (uk_run()) goto done;
+            pat_from4(&pat[i], set.p[P_SPACE]);
         }
     } else {
         for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) { d[n] = (uint8_t *)&pat[i]; len[n++] = sizeof pat[i]; }
@@ -606,12 +631,14 @@ static void set_load(void)
         uint32_t i; eng.magic = ENG_MAGIC; eng.live = 0; for (i = 0; i < NUSER; i++) eng.user[i] = 0;
         if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
     }
-    /* the groove: blob 0 ((v2.9) v2.0 .. v2.8's: 7 tracks, v1.9's: 6, converted) */
+    fs_keys_glide = eng.glide;               /* (3.2) the keys' GLIDE, into the audio */
+    /* the groove: blob 0 ((3.2) v3.1's: 9 tracks, v2.0 .. v2.8's: 7 tracks, v1.9's: 6, converted) */
     if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) {
         static fs_groove_v2_t og;
-        if (!blob_load(0, &cv_g7, sizeof cv_g7) && cv_g7.ver == 3u) g_groove_from_v3(&fs_g, &cv_g7);
-        else if (!blob_load(0, &og, sizeof og) && og.ver == 2u) fs_groove_from_v2(&og);
-        else fs_groove_default();
+        if (!blob_load(0, &cv_g4, sizeof cv_g4) && cv_g4.ver == 4u) g_groove_from_v4(&fs_g, &cv_g4, set.p[P_SPACE]);
+        else if (!blob_load(0, &cv_g7, sizeof cv_g7) && cv_g7.ver == 3u) { g_groove_from_v3(&fs_g, &cv_g7); g_sends_default(&fs_g, set.p[P_SPACE]); }
+        else if (!blob_load(0, &og, sizeof og) && og.ver == 2u) { fs_groove_from_v2(&og); g_sends_default(&fs_g, set.p[P_SPACE]); }
+        else { fs_groove_default(); g_sends_default(&fs_g, set.p[P_SPACE]); }
     }
     fs_groove_check();
     { uint32_t h; for (h = 0; h < G_NSYN; h++) if (fs_g.preset[h] > nsounds()) fs_g.preset[h] = 0; }   /* the synth lanes' presets (+ 1) */
@@ -817,6 +844,12 @@ static char toast[32];
 static void say(const char *a, const char *b) { put(put(toast, a), b); toast_t = fm1_ms ? fm1_ms : 1u; }
 static const char *const G_TNAME[G_NT];          /* (the GROOVE page's, below) */
 static uint32_t g_track;
+/* ---- SCRAMBLE (GLO + EDIT): the current groove track's six, fresh values once.
+ * The Redux screen: the word, each letter tilted its own way, over the whole
+ * screen for a moment, in Faded Signal's colours. */
+static uint32_t scramble_t;                      /* 0: not showing; else the ms it started */
+static uint32_t scramble_seed;
+static void scramble_track(void);                /* (below, once g_dirty is declared) */
 static void draw_name(uint32_t page)
 {
     char s[40];
@@ -868,12 +901,13 @@ static void draw_page(uint32_t pg)
         uint32_t v = 0;
         s[0] = 0;
         if (pg == PG_GLOBAL) {
-            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", ""};
+            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", "GLIDE"};
             name = glob_bank ? G2[c] : G[c];
             if (glob_bank) {                    /* the second set (SEL): where the keys' notes go out, THRU */
                 if (c == 0u) { if (fs_midi.och) put_u(s, fs_midi.och); else put(s, "AS IN"); v = fs_midi.och * 127u / 16u; }
                 else if (c == 1u) { put(s, fs_midi.thru ? "ON" : "OFF"); v = fs_midi.thru ? 127u : 0u; }
                 else if (c == 2u) { put(s, REC_FREE ? "FREE" : "QUANT"); v = REC_FREE ? 127u : 0u; }   /* (v2.9) */
+                else if (c == 3u) { if (eng.glide) put_u(s, eng.glide); else put(s, "OFF"); v = eng.glide; }   /* (3.2) the keys' GLIDE */
                 else continue;
             } else
             if (c == 0u) put(s, NOTE_NAME[set.root]), v = set.root * 127u / 11u;
@@ -1042,6 +1076,18 @@ static void draw_scope(uint32_t run, int32_t step)
  * with (fs_g.snd): the keys' sound may change after, and HEX and CHORD may each have their own */
 #define JOIN_MS 80u
 static uint32_t rec_arm, g_dirty;
+static void scramble_track(void)                 /* the current groove track's six, fresh values once */
+{
+    uint32_t k;
+    scramble_seed ^= fm1_ms * 2654435761u ^ (uint32_t)(fs_gstep + 1) ^ (g_track + 1u) * 0x9E3779B1u;
+    if (!scramble_seed) scramble_seed = 0x9E3779B1u;
+    for (k = 0; k < G_NPARAM; k++) {
+        uint32_t lo = k == G_VOL ? 80u : 0u;   /* (the level stays audible) */
+        fs_g.prm[g_track][k] = (uint8_t)gn_range(&scramble_seed, lo, 127u);
+    }
+    scramble_t = fm1_ms ? fm1_ms : 1u;
+    g_dirty = 1;
+}
 static struct { uint32_t open, t0, n, held, early, q, qf; int32_t step; uint8_t note[G_CHORD_MAX]; } take;
 static void take_commit(void)
 {
@@ -1117,7 +1163,7 @@ static void rec_off(uint32_t note)
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "HEX", "CHD", "FM"};
 static const char *const G_PNAME[5][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
-                                          {"SPEED", "LENGTH", "MIDI", "NOTE"}, {"PATTERN", "CHAIN", "REPEAT", ""}};
+                                          {"SPEED", "LENGTH", "WARP", "MIDI"}, {"PATTERN", "CHAIN", "REPEAT", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
@@ -1199,14 +1245,16 @@ static void draw_gparams(void)
             if (c == 0u) { s[0] = (char)('A' + pat_cur); s[1] = 0; if (pat_next >= 0) { s[1] = '>'; s[2] = (char)('A' + pat_next); s[3] = 0; } v = pat_cur * 127u / (NPAT - 1u); }
             else if (c == 1u) { put(s, CH[pat_chain]); v = pat_chain * 127u / (NPAT - 1u); }
             else if (c == 2u) { put(put_u(s, pat_rep), "X"); v = pat_rep * 127u / 8u; }
+            else if (c == 3u && g_track >= M_HEX) { name = "GLIDE"; if (fs_g.glide[g_track - M_HEX]) put_u(s, fs_g.glide[g_track - M_HEX]); else put(s, "OFF"); v = fs_g.glide[g_track - M_HEX]; }
+            else if (c == 3u) { name = "NOTE"; put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
             else continue;
         } else if (g_bank == 3u && c == 1u) {    /* (v2.9) the lane's own length, in its steps */
             if (fs_g.llen[g_track]) put_u(s, fs_g.llen[g_track]); else put(put_u(s, g_len()), " PAT");
             v = g_llen(g_track) * 127u / G_NS;
-        } else if (g_bank == 3u && c) {          /* the track's MIDI out: its channel, a drum's note */
-            if (c == 2u) { if (fs_midi.ch[g_track]) put_u(s, fs_midi.ch[g_track]); else put(s, "OFF"); v = fs_midi.ch[g_track] * 127u / 16u; }
-            else if (c == 3u && g_track < G_ND) { put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
-            else continue;
+        } else if (g_bank == 3u && c == 2u) {    /* (3.2) WARP */
+            put(s, fs_g.warp[g_track] ? "ON" : "OFF"); v = fs_g.warp[g_track] ? 127u : 0u;
+        } else if (g_bank == 3u && c == 3u) {    /* the track's MIDI out: its channel */
+            if (fs_midi.ch[g_track]) put_u(s, fs_midi.ch[g_track]); else put(s, "OFF"); v = fs_midi.ch[g_track] * 127u / 16u;
         } else if (g_bank == 3u) {               /* the lane's speed */
             put(s, G_SPD_NAME[fs_lane.spd[g_track]]); v = (G_NSPD - 1u - fs_lane.spd[g_track]) * 127u / (G_NSPD - 1u);
         } else if (c < 2u && g_held >= 0) {     /* the held step's VOL / PAN */
@@ -1343,6 +1391,86 @@ static void draw_genie_intro(void)
         }
 }
 
+/* ---- SCRAMBLE: the word over the whole screen, each letter tilted its own way.
+ * (the Redux screen, in Faded Signal's colours: cream / salmon / teal on the dark navy) */
+static void cv_glyph_tilt(int32_t cx, int32_t cy, const felucca_font_t *f, char ch, int32_t deg, uint16_t c)
+{
+    uint16_t ramp[16];
+    uint32_t r = c >> 11, g = (c >> 5) & 63u, b = c & 31u, a;
+    uint32_t gi = glyph(f, (uint8_t)ch), gx, gy, w, bpr;
+    const uint8_t *gd;
+    int32_t sin15, cos15;
+    uint32_t ph = (uint32_t)(deg * 11930465);   /* degrees -> a cycle over 2^32 */
+    sin15 = fs_sin(ph);
+    cos15 = fs_sin(ph + 0x40000000u);            /* +90 degrees */
+    for (a = 0; a < 16u; a++)
+        ramp[a] = (uint16_t)(((r * a / 15u) << 11) | ((g * a / 15u) << 5) | (b * a / 15u));
+    w = f->bw[gi];
+    bpr = (w + 1u) / 2u;
+    gd = f->data + f->off[gi];
+    for (gy = 0; gy < f->h; gy++)
+        for (gx = 0; gx < w; gx++) {
+            uint32_t v = gd[gy * bpr + gx / 2u];
+            v = (gx & 1u) ? (v & 15u) : (v >> 4);
+            if (v) {
+                int32_t rx = (int32_t)gx - (int32_t)(w / 2u);
+                int32_t ry = (int32_t)gy - (int32_t)(f->h / 2u);
+                int32_t dx = (rx * cos15 - ry * sin15) >> 15;
+                int32_t dy = (rx * sin15 + ry * cos15) >> 15;
+                cv_pset(cx + dx, cy + dy, ramp[v]);
+            }
+        }
+}
+/* one quarter of a circle's outline (midpoint circle, integer only) */
+static void cv_quarter(int32_t cx, int32_t cy, int32_t r, uint32_t q, uint16_t c)
+{
+    int32_t x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+        if (q == 0u) { cv_pset(cx - x, cy - y, c); cv_pset(cx - y, cy - x, c); }
+        else if (q == 1u) { cv_pset(cx + x, cy - y, c); cv_pset(cx + y, cy - x, c); }
+        else if (q == 2u) { cv_pset(cx - x, cy + y, c); cv_pset(cx - y, cy + x, c); }
+        else { cv_pset(cx + x, cy + y, c); cv_pset(cx + y, cy + x, c); }
+        y++;
+        if (err < 0) err += 2 * y + 1;
+        else { x--; err += 2 * (y - x) + 1; }
+    }
+}
+/* the outline of a rounded rectangle (x, y, w, h: the outer box; r: the corner) */
+static void cv_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint16_t c)
+{
+    cv_line(x + r, y, x + w - r, y, c);
+    cv_line(x + r, y + h, x + w - r, y + h, c);
+    cv_line(x, y + r, x, y + h - r, c);
+    cv_line(x + w, y + r, x + w, y + h - r, c);
+    cv_quarter(x + r, y + r, r, 0u, c);
+    cv_quarter(x + w - r, y + r, r, 1u, c);
+    cv_quarter(x + r, y + h - r, r, 2u, c);
+    cv_quarter(x + w - r, y + h - r, r, 3u, c);
+}
+/* the letters, each tilted its own way (the sketch: three rows, S C R / A M / B L E) */
+static const struct { char ch; int32_t x, y, deg; uint16_t col; } SCRAMBLE_L[8] = {
+    {'S', 68, 76, -12, C_ACC}, {'C', 120, 76, 6, C_TEAL}, {'R', 172, 76, -5, C_CREAM},
+    {'A', 94, 120, 10, C_ACC}, {'M', 146, 120, -8, C_TEAL},
+    {'B', 68, 164, 5, C_CREAM}, {'L', 120, 164, -10, C_ACC}, {'E', 172, 164, 12, C_TEAL},
+};
+static void draw_scramble_body(void)
+{
+    uint32_t i;
+    int32_t t;
+    for (t = 0; t < 3; t++)   /* (the outline, bold: three outlines, a pixel apart) */
+        cv_rrect(36 + t, 50 + t, 168 - 2 * t, 144 - 2 * t, 28 - t, C_ACC);
+    for (i = 0; i < 8u; i++)
+        cv_glyph_tilt(SCRAMBLE_L[i].x, SCRAMBLE_L[i].y, &FONT_L, SCRAMBLE_L[i].ch, SCRAMBLE_L[i].deg, SCRAMBLE_L[i].col);
+}
+static void draw_scramble(void)
+{
+    lcd_fill(0, 0, 240, 240, C_BG);
+    cv_begin(240, 80, C_BG); cv_oy = 0;    draw_scramble_body(); cv_blit(0, 0);
+    cv_begin(240, 80, C_BG); cv_oy = -80;  draw_scramble_body(); cv_blit(0, 80);
+    cv_begin(240, 80, C_BG); cv_oy = -160; draw_scramble_body(); cv_blit(0, 160);
+    cv_oy = 0;
+}
+
 /* ---- the FX page: the 12 drop-in FX on the first 12 white keys (held, or latched with SEL), x / y on KNOB 1 / 2 */
 static uint32_t fx_latch, fx_focus;
 static void draw_fx(void)
@@ -1365,7 +1493,7 @@ static void draw_fx(void)
 }
 
 /* ---- the MIXER page (EDIT): the six tracks' levels, the keys' level, the swing */
-static uint32_t mix_bank;
+static uint32_t mix_bank, mix_page;                 /* (3.2) mix_page: 0 LEVEL, 1 DELAY, 2 REVERB (OCT switches it) */
 /* eleven faders: the nine tracks' volumes, the keys' level, the swing; the knobs turn four at a time (SEL: the next four) */
 #define MIX_N (G_NT + 2u)                       /* (v2.9) eleven */
 #define MIX_BANKS 3u
@@ -1373,12 +1501,30 @@ static const char *const MIX_NAME[MIX_N] = {"KCK", "SNR", "MTL", "PRC", "DR5", "
 static const char *const MIX_LONG[MIX_N] = {"KICK", "SNARE", "METAL", "PERC", "DR5", "DR6", "HEX", "CHORD", "FM", "LIVE KEYS", "SWING"};
 static uint32_t mix_get(uint32_t i)
 {
+    if (mix_page == 1u) {               /* (3.2) DELAY sends (the keys: SPACE; SWING: none) */
+        if (i < G_NT) return fs_g.send_d[i];
+        return i == G_NT ? set.p[P_SPACE] : 0;
+    }
+    if (mix_page == 2u) {               /* (3.2) REVERB sends */
+        if (i < G_NT) return fs_g.send_r[i];
+        return i == G_NT ? set.p[P_SPACE] : 0;
+    }
     if (i < G_NT) return fs_g.prm[i][G_VOL];
     return i == G_NT ? set.live : fs_g.swing;
 }
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi);
 static uint32_t mix_set(uint32_t i, int32_t e)   /* -> 1: the settings changed (LIVE) */
 {
+    if (mix_page == 1u) {               /* (3.2) DELAY sends */
+        if (i < G_NT) { fs_g.send_d[i] = (uint8_t)clampi((int32_t)fs_g.send_d[i] + e * 2, 0, 127); return 0; }
+        if (i == G_NT) { set.p[P_SPACE] = (uint8_t)clampi((int32_t)set.p[P_SPACE] + e * 2, 0, 127); return 1; }   /* the keys' delay send: SPACE */
+        return 0;
+    }
+    if (mix_page == 2u) {               /* (3.2) REVERB sends */
+        if (i < G_NT) { fs_g.send_r[i] = (uint8_t)clampi((int32_t)fs_g.send_r[i] + e * 2, 0, 127); return 0; }
+        if (i == G_NT) { set.p[P_SPACE] = (uint8_t)clampi((int32_t)set.p[P_SPACE] + e * 2, 0, 127); return 1; }   /* the keys' reverb send: SPACE */
+        return 0;
+    }
     if (i < G_NT) { fs_g.prm[i][G_VOL] = (uint8_t)clampi((int32_t)fs_g.prm[i][G_VOL] + e * 2, 0, 127); return 0; }
     if (i == G_NT) { set.live = (uint8_t)clampi((int32_t)set.live + e * 2, 0, 127); return 1; }
     fs_g.swing = (uint8_t)clampi((int32_t)fs_g.swing + e, 50, 75);
@@ -1389,11 +1535,12 @@ static void draw_mix_body(void)
 {
     uint32_t i;
     char s[40];
-    cv_text((240 - text_w(&FONT_S, "MIXER")) / 2, 0, &FONT_S, "MIXER", C_ACC);
+    static const char *const MIX_TITLE[3] = {"MIXER LEVEL", "MIXER DELAY", "MIXER REVERB"};   /* (3.2) OCT switches the page */
+    cv_text((240 - text_w(&FONT_S, MIX_TITLE[mix_page])) / 2, 0, &FONT_S, MIX_TITLE[mix_page], C_ACC);
     for (i = 0; i < MIX_N; i++) {                /* (v2.9) eleven faders: the four the knobs turn lit and named */
         int32_t x = 3 + (int32_t)i * 21, top = 22, h = 66;
         uint32_t v = mix_get(i), sw = i == MIX_N - 1u, on = i / 4u == mix_bank, c = i % 4u;
-        uint32_t fill = sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;
+        uint32_t fill = (mix_page && sw) ? 0u : sw ? (v - 50u) * (uint32_t)h / 25u : v * (uint32_t)h / 127u;   /* (3.2) SWING has no send */
         uint32_t hot = on && mix_knob == c + 1u;
         cv_rect(x + 6, top, 9, h, C_BAR);
         cv_rect(x + 6, top + h - (int32_t)fill, 9, (int32_t)fill, hot ? C_ACC : on ? C_TEAL : C_FAINT);
@@ -1410,7 +1557,7 @@ static void draw_mix_body(void)
         put_u(p, mix_get(fi));
         cv_text((240 - text_w(&FONT_S, s)) / 2, 134, &FONT_S, s, C_ACC);
     } else {
-        static const char *const HINT[MIX_BANKS] = {"SEL: DR5 DR6 HEX CHORD", "SEL: FM LIVE SWING", "SEL: BACK TO THE DRUMS"};
+        static const char *const HINT[MIX_BANKS] = {"SEL: MORE OCT: SENDS", "SEL: MORE OCT: SENDS", "SEL: BACK OCT: SENDS"};   /* (3.2) */
         const char *h = HINT[mix_bank % MIX_BANKS];
         cv_text((240 - text_w(&FONT_S, h)) / 2, 134, &FONT_S, h, C_FAINT);
     }
@@ -1745,6 +1892,29 @@ static void app_main(void)
             if (chord_name(cn)) say(cn, "");
         }
         b = fm1_input_edges(&rel);               /* buttons pressed since the last call */
+        {   /* (3.2) GLO + EDIT: SCRAMBLE the current groove track (both at once, or one held and the other within half a second).
+             * (a chord must not open the mixer or the Genie: whichever button was pressed first has
+             * already acted, so the page goes back to where it was before that press; and an EDIT
+             * pressed first on the TONE page must not open the mixer when it is let go) */
+            static uint32_t cg_held, ce_held, cg_t, ce_t, cg_page, ce_page, chord_edit;
+            uint32_t chord = 0;
+            if (b & (1u << BTN_GLO)) { if (!cg_held) { cg_page = page; cg_t = fm1_ms; } cg_held = 1; }
+            if (b & (1u << BTN_EDIT)) { if (!ce_held) { ce_page = page; ce_t = fm1_ms; } ce_held = 1; }
+            if (rel & (1u << BTN_GLO)) cg_held = 0;
+            if (rel & (1u << BTN_EDIT)) ce_held = 0;
+            if ((b & (1u << BTN_GLO)) && (b & (1u << BTN_EDIT))) chord = 1;   /* both at once */
+            else if ((b & (1u << BTN_EDIT)) && cg_held && fm1_ms - cg_t < 500u) chord = 1;   /* GLO held, EDIT now */
+            else if ((b & (1u << BTN_GLO)) && ce_held && fm1_ms - ce_t < 500u) chord = 1;   /* EDIT held, GLO now */
+            if (chord) {
+                if (!(b & (1u << BTN_GLO)) && cg_held) { page = cg_page; gn_intro = 0; }   /* (GLO already acted: back to where it was) */
+                if (!(b & (1u << BTN_EDIT)) && ce_held) page = ce_page;   /* (EDIT already acted: back to where it was) */
+                scramble_track();
+                chord_edit = 1;   /* (an EDIT in this chord must not open the mixer when it is let go) */
+                cg_t = ce_t = fm1_ms;   /* (hold one, tap the other again: still a scramble) */
+                b &= ~((1u << BTN_GLO) | (1u << BTN_EDIT));
+            }
+            if (chord_edit && (rel & (1u << BTN_EDIT))) { rel &= ~(1u << BTN_EDIT); chord_edit = 0; }
+        }
         if (page == PG_SONG) {                   /* SONGS: SAVE stores, SEL loads, GLO (or HOME) back */
             char s[16];
             put_named(s, sname[song_sel], "SONG ", song_sel + 1u);
@@ -1789,6 +1959,10 @@ static void app_main(void)
         if (page == PG_GROOVE) {                 /* GROOVE: OCT- / OCT+ the page of steps shown */
             if (b & (1u << BTN_OCT_DOWN) && g_view > 0u) g_view--;
             if (b & (1u << BTN_OCT_UP) && g_view < 3u) g_view++;
+        } else if (page == PG_MIX) {             /* (3.2) MIXER: OCT- / OCT+ the fader page (LEVEL DELAY REVERB) */
+            if (b & (1u << BTN_OCT_DOWN)) mix_page = (mix_page + 2u) % 3u;
+            if (b & (1u << BTN_OCT_UP)) mix_page = (mix_page + 1u) % 3u;
+            mix_knob = 0;
         } else {
             if (b & (1u << BTN_OCT_DOWN) && set.oct > 1u) { set.oct--; chg = 1; }
             if (b & (1u << BTN_OCT_UP) && set.oct < 6u) { set.oct++; chg = 1; }
@@ -1928,13 +2102,16 @@ static void app_main(void)
                     if (k == 0u) pat_pick((uint32_t)clampi((pat_next >= 0 ? pat_next : (int32_t)pat_cur) + e, 0, NPAT - 1));
                     else if (k == 1u) pat_chain = (uint8_t)clampi((int32_t)pat_chain + e, 0, NPAT - 1);
                     else if (k == 2u) pat_rep = (uint8_t)clampi((int32_t)pat_rep + e, 1, 8);
+                    else if (k == 3u && g_track >= M_HEX) fs_g.glide[g_track - M_HEX] = (uint8_t)clampi((int32_t)fs_g.glide[g_track - M_HEX] + e, 0, 127);   /* (3.2) GLIDE */
+                    else if (k == 3u) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);   /* (3.2) a drum's MIDI note (moved from SPEED) */
                     pat_dirty = 1;
                 } else if (g_bank == 3u && k == 1u) {   /* (v2.9) LENGTH: 1..64 (at the pattern's: follows it) */
                     int32_t x = clampi((int32_t)g_llen(g_track) + e, 1, (int32_t)G_NS);
                     fs_g.llen[g_track] = (uint8_t)((uint32_t)x == g_len() ? 0 : x);
-                } else if (g_bank == 3u && k) {  /* the track's MIDI out: its channel (OFF, 1-16), a drum's note */
-                    if (k == 2u) fs_midi.ch[g_track] = (uint8_t)clampi((int32_t)fs_midi.ch[g_track] + e, 0, 16);
-                    else if (k == 3u && g_track < G_ND) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);
+                } else if (g_bank == 3u && k == 2u) {   /* (3.2) WARP: the lane's steps spread across one 16-step page */
+                    fs_g.warp[g_track] = (uint8_t)clampi((int32_t)fs_g.warp[g_track] + e, 0, 1);
+                } else if (g_bank == 3u && k == 3u) {   /* the track's MIDI out: its channel (OFF, 1-16) */
+                    fs_midi.ch[g_track] = (uint8_t)clampi((int32_t)fs_midi.ch[g_track] + e, 0, 16);
                 } else if (g_bank == 3u) {       /* the lane's speed */
                     if (k == 0u) fs_lane.spd[g_track] = (uint8_t)clampi((int32_t)fs_lane.spd[g_track] - e, 0, G_NSPD - 1);
                 } else if (k < 2u && g_held >= 0) {   /* the held step's VOL / PAN locks */
@@ -1978,6 +2155,7 @@ static void app_main(void)
                 if (k == 0u) { fs_midi.och = (uint8_t)clampi((int32_t)fs_midi.och + e, 0, 16); midi_och = fs_midi.och; }
                 else if (k == 1u) fs_midi.thru = e > 0 ? 1u : 0u;
                 else if (k == 2u) REC_FREE = e > 0 ? 1u : 0u;   /* (v2.9) REC: QUANT / FREE */
+                else if (k == 3u) { eng.glide = (uint8_t)clampi((int32_t)eng.glide + e, 0, 127); fs_keys_glide = eng.glide; }   /* (3.2) the keys' GLIDE */
                 g_dirty = 1;
             } else if (PAGE_P[page][k] == -2) { /* ENGINE: (v2.9) that engine's first preset, so the name and the sound agree */
                 uint32_t ne = (uint32_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1), i;
@@ -2033,6 +2211,12 @@ static void app_main(void)
         if (page == PG_GENIE && gn_intro && fm1_ms - gn_intro_t > 1500u) gn_intro = 0;
         if (gn_intro && page == PG_GENIE) {      /* the lamp, once, until it times out or a control is touched */
             if (page_drawn != NPAGE) { page_drawn = NPAGE; draw_genie_intro(); }
+            idle_ok = 0;
+            continue;
+        }
+        if (scramble_t && fm1_ms - scramble_t > 1500u) scramble_t = 0;
+        if (scramble_t) {                        /* SCRAMBLE: the word over the whole screen, briefly */
+            if (page_drawn != NPAGE) { page_drawn = NPAGE; draw_scramble(); }
             idle_ok = 0;
             continue;
         }

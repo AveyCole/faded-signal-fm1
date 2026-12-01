@@ -23,6 +23,8 @@
 static uint32_t fs_steals;
 #endif
 static volatile uint32_t fs_vmax = FS_NV;       /* how many may sound now: the load's governor (app_audio) lowers it */
+static volatile uint32_t fs_render_raw;         /* the last block's raw render %, for the note-on gate (app_audio sets it) */
+static volatile uint8_t fs_load;                /* the render's load level: 0 light, 1 warm (>=79%), 2 hot (>88%) */
 #define FS_CTL 16u                              /* frames per coefficient update */
 #define ONE 65536                               /* Q16 */
 
@@ -105,23 +107,48 @@ typedef struct {
     int32_t gate;                               /* samples to the release, -1 = held by a key */
     uint32_t atk_mul, rel_mul;                  /* Q16: the attack's and the release's time x */
     uint32_t rng;                               /* its own drift's dice (a voice may render on either core) */
+    uint32_t glide_inc;                         /* (3.2) GLIDE: the pitch's step now, sliding to the note's */
+    int32_t glide_step;                         /* ... a block's change in it (0: not gliding) */
 } fs_voice_t;
 static fs_voice_t fs_v[FS_NV];
+static uint8_t fs_last_note[4] = {255, 255, 255, 255};   /* (3.2) GLIDE: the last note each sound played (255: none) */
 #include "fs_dx.h"                              /* the DX engine (its voices' operators) */
 static volatile int32_t fs_live_amp = 65536;    /* the keys' level (the mixer's LIVE), Q16 */
+static volatile uint8_t fs_keys_glide;          /* (3.2) GLIDE: the keys' glide (GLOBAL, SEL, 4th knob; faded.c keeps it) */
 static uint32_t fs_vcount;
+static void fs_glide_start(fs_voice_t *v, uint32_t bank, uint8_t note);   /* (3.2) below, after the groove */
+/* (3.2) per-track sends: the delay and reverb send buses, one per core (the voices and the drums add to them,
+ * already scaled by their lane's send; the master sums the cores). The keys': from SPACE, as before. */
+static int32_t fs_dsend[2][256], fs_rsend[2][256];
+static int32_t fs_keys_dsend, fs_keys_rsend;
 
 static const uint32_t FS_INC_C9[12] = {         /* MIDI 120..131 (C9..B9) at 44.1 kHz: f * 2^32 / 44100 (Dinghy's) */
     815363807u, 863847862u, 915214929u, 969636441u, 1027294024u, 1088380105u,
     1153098554u, 1221665363u, 1294309365u, 1371273005u, 1452813141u, 1539201906u};
 static uint32_t fs_note_inc(uint32_t note) { return note > 131u ? FS_INC_C9[11] : FS_INC_C9[note % 12u] >> (10u - note / 12u); }
 
-static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
+/* fade the two quietest tails (releasing voices) fast, so a hot block sheds load instead of crackling */
+static void fs_shed_tails(void)
+{
+    uint32_t i, b1 = FS_NV, b2 = FS_NV;
+    int32_t lo1 = 0x7FFFFFFF, lo2 = 0x7FFFFFFF;
+    for (i = 0; i < FS_NV; i++) {
+        if (!fs_v[i].active || fs_v[i].stage != 2u) continue;
+        if (fs_v[i].env < lo1) { lo2 = lo1; b2 = b1; lo1 = fs_v[i].env; b1 = i; }
+        else if (fs_v[i].env < lo2) { lo2 = fs_v[i].env; b2 = i; }
+    }
+    if (b1 != FS_NV) fs_v[b1].env >>= 2;        /* a quarter of their level: they leave within a block or two */
+    if (b2 != FS_NV) fs_v[b2].env >>= 2;
+}
+
+static fs_voice_t *fs_note_on(uint16_t id, uint8_t note, uint8_t bank)
 {
     uint32_t i, best = FS_NV, old = 0xFFFFFFFFu, n_on = 0;
     int32_t lo = 0x7FFFFFFF;
+    uint32_t cap = fs_vmax;                     /* the load gate: a hot last block caps new voices at 12, so they steal instead of adding */
     for (i = 0; i < FS_NV; i++) n_on += fs_v[i].active;
-    if (n_on < fs_vmax)                         /* a free one, the two cores' halves in turn (0, 8, 1, 9 ..): the load shared */
+    if (fs_render_raw > 75u && cap > 12u) cap = 12u;
+    if (n_on < cap)                             /* a free one, the two cores' halves in turn (0, 8, 1, 9 ..): the load shared */
         for (i = 0; i < FS_NV; i++) {
             uint32_t k = (i >> 1) + (i & 1u) * (FS_NV / 2u);
             if (!fs_v[k].active) { best = k; break; }
@@ -129,9 +156,9 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
     if (best == FS_NV)                          /* the quietest releasing voice */
         for (i = 0; i < FS_NV; i++) if (fs_v[i].stage == 2u && fs_v[i].env < lo) { lo = fs_v[i].env; best = i; }
     if (best == FS_NV)                          /* the oldest of the groove's: a note held on the keys is kept */
-        for (i = 0; i < FS_NV; i++) if (fs_v[i].bank && fs_v[i].start < old) { old = fs_v[i].start; best = i; }
+        for (i = 0; i < FS_NV; i++) if (fs_v[i].active && fs_v[i].bank && fs_v[i].start < old) { old = fs_v[i].start; best = i; }
     if (best == FS_NV)                          /* (only keys sounding) the oldest */
-        for (i = 0; i < FS_NV; i++) if (fs_v[i].start < old) { old = fs_v[i].start; best = i; }
+        for (i = 0; i < FS_NV; i++) if (fs_v[i].active && fs_v[i].start < old) { old = fs_v[i].start; best = i; }
     {
         fs_voice_t *v = &fs_v[best];
         int32_t pan;
@@ -150,7 +177,8 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note)
         pan = (int32_t)((best & 1u) ? 19661 : -19661);   /* +-0.3, */
         pan = mul16(pan, 32768 + (int32_t)(fs_xr() >> 17));   /* x 0.5 .. 1 */
         v->gl = ONE - pan; v->gr = ONE + pan;
-        v->amp = fs_live_amp; v->bright = 0; v->gate = -1; v->atk_mul = v->rel_mul = ONE; v->bank = 0;
+        v->amp = fs_live_amp; v->bright = 0; v->gate = -1; v->atk_mul = v->rel_mul = ONE; v->bank = bank;
+        fs_glide_start(v, bank, note);            /* (3.2) GLIDE: from the sound's previous note */
         fs_dx_on(best, 0);                      /* (the DX engine's operators: from silence) */
         return v;
     }
@@ -167,8 +195,8 @@ static void fs_seq_note(uint16_t id, uint8_t note, int32_t amp, int32_t gate, in
 {
     fs_voice_t *v;
     fs_seq_release(id);
-    v = fs_note_on(id, note);
-    v->amp = amp; v->gate = gate; v->bright = bright; v->atk_mul = atk_mul; v->rel_mul = rel_mul; v->bank = bank;
+    v = fs_note_on(id, note, bank);
+    v->amp = amp; v->gate = gate; v->bright = bright; v->atk_mul = atk_mul; v->rel_mul = rel_mul;
     pan = pan < -62259 ? -62259 : pan > 62259 ? 62259 : pan;   /* +-0.95 */
     v->gl = ONE - pan; v->gr = ONE + pan;
 }
@@ -191,6 +219,28 @@ static int32_t fs_rate(uint32_t samples) { return samples < 2u ? (1 << 29) : (in
 /* ---- the groove (fs_groove.h): its drums and its notes */
 static int32_t dec24(int32_t e, int32_t m) { return (int32_t)(((int64_t)e * m) >> 24); }
 #include "fs_groove.h"
+
+/* (3.2) GLIDE: a new note slides from the previous note of the same sound. The voice starts at the old note's
+ * pitch and its step moves to the new note's over the glide's blocks (the value is the blocks, 1..127). */
+static uint32_t fs_glide_val(uint32_t bank)   /* the sound's glide (bank 0: the keys'; else the lane's) */
+{
+    return bank == 0u ? (uint32_t)fs_keys_glide : (uint32_t)fs_g.glide[bank - 1u];
+}
+static void fs_glide_start(fs_voice_t *v, uint32_t bank, uint8_t note)
+{
+    uint32_t g = fs_glide_val(bank), prev = fs_last_note[bank];
+    v->glide_step = 0;
+    fs_last_note[bank] = note;
+    if (!g || prev >= 128u || prev == note) return;   /* off, no previous note, or the same note */
+    {
+        uint32_t from = fs_note_inc((uint8_t)prev), to = fs_note_inc(note);
+        int32_t diff = (int32_t)to - (int32_t)from;
+        if (!diff) return;
+        v->glide_inc = from;
+        v->glide_step = diff / (int32_t)g;
+        if (!v->glide_step) v->glide_step = diff > 0 ? 1 : -1;
+    }
+}
 
 /* ---- the master's buffers (in the pool: 336 KB there) */
 #define CH_N 1024u
@@ -298,7 +348,7 @@ static void lfo_block(uint32_t n)
 static uint32_t fs_vn;
 static int32_t syn1_l[256], syn1_r[256];        /* core 1's half */
 static uint32_t vxr(fs_voice_t *v) { uint32_t r = v->rng ? v->rng : 0x2545F491u ^ (uint32_t)(uintptr_t)v; r ^= r << 13; r ^= r >> 17; r ^= r << 5; v->rng = r; return r; }
-static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
+static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, int32_t *dsend, int32_t *rsend)
 {
     const fs_bank_t *bk = fs_bk;
     const int32_t bend = fs_vbend, pw = fs_vpw;
@@ -309,14 +359,29 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
             fs_voice_t *v = &fs_v[vi];
             uint32_t base_inc;
             int32_t a_cv, r_cv, gain;
+            int32_t dsend_v, rsend_v;                /* (3.2) this voice's sends, this block */
             if (!v->active) continue;
+            if (v->bank == 0u) { dsend_v = fs_keys_dsend; rsend_v = fs_keys_rsend; }   /* the keys: SPACE */
+            else {
+                uint32_t lane = M_HEX + v->bank - 1u;
+                dsend_v = mul16((int32_t)fs_g.send_d[lane] * 516, 36045);
+                rsend_v = (int32_t)fs_g.send_r[lane] * 516;
+            }
             const int32_t wave = bk[v->bank].wave, sub = bk[v->bank].sub, sus = bk[v->bank].sus;
             const int32_t a_c = bk[v->bank].a_c, r_c = bk[v->bank].r_c, d_c = bk[v->bank].d_c;
             const int32_t k_q16 = bk[v->bank].k_q16, cut0 = bk[v->bank].cut0, env_amt = bk[v->bank].env_amt;
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
             const uint32_t fm = bk[v->bank].eng == 1u, dx = bk[v->bank].eng == 2u;
             const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
-            base_inc = fs_note_inc(v->note);
+            if (v->glide_step) {                  /* (3.2) GLIDE: the pitch slides to the note's (analog / FM; DX jumps) */
+                uint32_t target = fs_note_inc(v->note);
+                base_inc = v->glide_inc;
+                v->glide_inc = (uint32_t)((int32_t)v->glide_inc + v->glide_step);
+                if ((v->glide_step > 0 && v->glide_inc >= target) || (v->glide_step < 0 && v->glide_inc <= target)) {
+                    v->glide_inc = target; v->glide_step = 0;
+                }
+            } else
+                base_inc = fs_note_inc(v->note);
             /* a groove note: its attack and release times x, its level */
             a_cv = v->atk_mul == ONE ? a_c : fs_rate((uint32_t)(((uint64_t)att_s * v->atk_mul) >> 16));
             r_cv = v->rel_mul == ONE ? r_c : fs_rate((uint32_t)(((uint64_t)rel_s * v->rel_mul) >> 16));
@@ -409,6 +474,8 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
                 mix:
                     syn_l[b + j] += mul16(y, gle);
                     syn_r[b + j] += mul16(y, gre);
+                    dsend[b + j] += mul16(y, dsend_v);   /* (3.2) the voice's sends */
+                    rsend[b + j] += mul16(y, rsend_v);
                     p1 += inc1; p2 += inc2; p3 += inc3;
                 }
 #undef BLEP
@@ -424,7 +491,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r)
 }
 
 /* core 1's job: the second half of the voices */
-static void fs_voices_c1(uint32_t arg) { uint32_t i; (void)arg; for (i = 0; i < fs_vn; i++) syn1_l[i] = syn1_r[i] = 0; fs_voices(FS_NV / 2u, FS_NV, syn1_l, syn1_r); }
+static void fs_voices_c1(uint32_t arg) { uint32_t i; (void)arg; for (i = 0; i < fs_vn; i++) syn1_l[i] = syn1_r[i] = 0; fs_voices(FS_NV / 2u, FS_NV, syn1_l, syn1_r, fs_dsend[1], fs_rsend[1]); }
 
 /* ---- the render: one ISR block (n frames), added into out (Q15 L R) */
 static void fs_audio(int32_t *out, uint32_t n)
@@ -435,12 +502,14 @@ static void fs_audio(int32_t *out, uint32_t n)
     while (fs_ev_r != fs_ev_w) {
         fs_ev_t e = fs_evq[fs_ev_r % FS_EVN];
         fs_ev_r++;
-        if (e.type == EV_ON) fs_note_on(e.id, e.note);
+        if (e.type == EV_ON) fs_note_on(e.id, e.note, 0);
         else if (e.type == EV_OFF) fs_note_off(e.id);
         else for (vi = 0; vi < FS_NV; vi++) if (fs_v[vi].active) { fs_v[vi].stage = 2; fs_v[vi].id = 0xFFFFu; }
     }
     if (n > 256u) n = 256u;
-    for (i = 0; i < n; i++) syn_l[i] = syn_r[i] = 0;
+    for (i = 0; i < n; i++) { syn_l[i] = syn_r[i] = 0; fs_dsend[0][i] = fs_rsend[0][i] = 0; fs_dsend[1][i] = fs_rsend[1][i] = 0; }   /* (3.2) the send buses, both cores */
+    fs_keys_rsend = (int32_t)fs_p[P_SPACE] * 516;   /* (3.2) the keys' sends, from SPACE, as before */
+    fs_keys_dsend = mul16(fs_keys_rsend, 36045);
     lfo_block(n);
     fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
 
@@ -473,10 +542,10 @@ static void fs_audio(int32_t *out, uint32_t n)
         pwm_ph += n * 26295u;                   /* 0.27 Hz (2^32 x 0.27 / 44100 a frame) */
         fs_vpw = 32768 + ((fs_sin(pwm_ph) * 20972) >> 15);   /* 0.5 + 0.32 sin */
         c1 = cpu1_run(fs_voices_c1, 0);
-        fs_voices(0, c1 ? FS_NV / 2u : FS_NV, syn_l, syn_r);
+        fs_voices(0, c1 ? FS_NV / 2u : FS_NV, syn_l, syn_r, fs_dsend[0], fs_rsend[0]);
         if (c1) {
             if (cpu1_wait() != 0)                /* core 1 late or wrong: held from now on, its half done here */
-                fs_voices(FS_NV / 2u, FS_NV, syn_l, syn_r);
+                fs_voices(FS_NV / 2u, FS_NV, syn_l, syn_r, fs_dsend[0], fs_rsend[0]);
             else
                 for (i = 0; i < n; i++) { syn_l[i] += syn1_l[i]; syn_r[i] += syn1_r[i]; }
         }
@@ -486,7 +555,7 @@ static void fs_audio(int32_t *out, uint32_t n)
         const uint32_t bpm = fs_bpm < 40u ? 40u : fs_bpm;
         uint32_t d_t = (44100u * 45u) / bpm;    /* 0.75 beats */
         const int32_t space = fs_p[P_SPACE] * 516, chorus = fs_p[P_CHORUS] * 516, wob = fs_p[P_WOBBLE] * 516;
-        const int32_t age_p = fs_p[P_AGE], d_send = mul16(space, 36045);
+        const int32_t age_p = fs_p[P_AGE];
         const int32_t age_c = FS_AGE_LP[age_p];
         const uint32_t hold_n = age_p > 89 ? 1u : 0u;
         const int32_t crush = age_p > 44 ? 1 + (age_p - 44) * 9 / 127 : 0;   /* the crush's bits off */
@@ -525,11 +594,11 @@ static void fs_audio(int32_t *out, uint32_t n)
             rd_l = (int32_t)dly_l[(d_w - d_t) & (DLY_N - 1u)] << 2;
             rd_r = (int32_t)dly_r[(d_w - d_t) & (DLY_N - 1u)] << 2;
             dlp_l += mul16(rd_r - dlp_l, 14942); dlp_r += mul16(rd_l - dlp_r, 14942);   /* 0.3 at 32 kHz */
-            dly_l[d_w] = sat16((mul16((sl + sr) >> 1, d_send) + mul16(dlp_l, 40632)) >> 2);   /* feedback 0.62 */
+            dly_l[d_w] = sat16(((fs_dsend[0][i] + fs_dsend[1][i]) + mul16(dlp_l, 40632)) >> 2);   /* (3.2) the tracks' sends, feedback 0.62 */
             dly_r[d_w] = sat16(mul16(dlp_r, 40632) >> 2);
             d_w = (d_w + 1u) & (DLY_N - 1u);
-            /* the reverb */
-            rin = mul16(mul16((sl + sr) >> 1, space + fx_wash) + mul16(drm_l[i] + drm_r[i], 3932) + mul16(rd_l + rd_r, 9830), 1966) >> 2;
+            /* the reverb (3.2: the tracks' sends; WASH still takes the synth mix, as before) */
+            rin = mul16(fs_rsend[0][i] + fs_rsend[1][i] + mul16((sl + sr) >> 1, fx_wash) + mul16(rd_l + rd_r, 9830), 1966) >> 2;
             for (c = 0; c < 4; c++) {
                 rl += comb(rin, comb_l[c], &comb_il[c], COMB_LEN[c], &comb_sl[c]);
                 rr += comb(rin, comb_r[c], &comb_ir[c], COMB_LEN[c] + SPREAD, &comb_sr[c]);

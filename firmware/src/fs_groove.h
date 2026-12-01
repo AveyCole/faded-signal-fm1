@@ -19,10 +19,27 @@
 #define G_CHORD_MAX 5u                          /* a played chord's notes (the FM-1 has 8 voices) */
 #define G_NKIT 15u                              /* the 15th: the user's samples (when a kit is in the flash) */
 #define G_KIT_USER 14u
-#define G_VER 4u                                /* 2: 64 steps, HEX / CHORD sounds of their own; 3: the FM lane; 4: DR5 DR6 */
+#define G_VER 5u                                /* 2: 64 steps, HEX / CHORD sounds of their own; 3: the FM lane; 4: DR5 DR6; 5: WARP, per-track sends, GLIDE */
 enum { G_PITCH, G_DECAY, G_COLOR, G_SHAPE, G_VOL, G_PAN, G_NPARAM };
 enum { M_KICK, M_SNARE, M_METAL, M_PERC, M_DR5, M_DR6, M_HEX, M_CHORD, M_FM };   /* M_FM: a second HEX, its own sound (FM's) */
 static uint32_t g_t7(uint32_t t) { return t < 4u ? t : t + 2u; }   /* a v2.8 track's place now */
+
+typedef struct {                                /* the groove as saved by v3.1 (G_VER 4): 9 tracks, per-lane lengths */
+    uint8_t ver, kit, swing, pad0;
+    uint16_t mute;
+    uint16_t steps[G_NT][4];
+    uint8_t pages, snd_ok;
+    uint8_t snd[G_NSYN][14];
+    uint8_t prm[G_NT][G_NPARAM];
+    uint8_t note[G_NSYN][G_NS];
+    uint8_t len[G_NSYN][G_NS];
+    uint8_t deflen[G_NSYN];
+    uint8_t nv[G_NS];
+    int8_t iv[G_NS][G_CHORD_MAX];
+    uint8_t preset[G_NSYN];
+    uint8_t pad[3];
+    uint8_t llen[G_NT];
+} fs_groove_v4_t;
 
 typedef struct {
     uint8_t ver, kit, swing, pad0;
@@ -39,6 +56,10 @@ typedef struct {
     uint8_t preset[G_NSYN];                     /* the synth lanes: the preset they play + 1 (0: recorded / the keys') */
     uint8_t pad[3];
     uint8_t llen[G_NT];                         /* (v2.9) each lane's own length in its steps, 1..64 (0: the pattern's) */
+    uint8_t warp[G_NT];                         /* (3.2) WARP: the lane's steps spread across one 16-step page */
+    uint8_t send_d[G_NT];                       /* (3.2) the lane's delay send, 0..127 */
+    uint8_t send_r[G_NT];                       /* (3.2) the lane's reverb send, 0..127 */
+    uint8_t glide[G_NSYN];                      /* (3.2) HEX, CHORD, FM: the lane's glide, 0..127 (0: off) */
 } fs_groove_t;
 typedef struct {                                /* the groove as saved by v2.0 .. v2.8 (G_VER 3): 7 tracks */
     uint8_t ver, kit, swing, mute;
@@ -361,6 +382,28 @@ static void g_groove_from_v3(fs_groove_t *g, const fs_groove_v3_t *o)
     }
     for (s = 0; s < G_NS; s++) { g->nv[s] = o->nv[s]; for (k = 0; k < G_CHORD_MAX; k++) g->iv[s][k] = o->iv[s][k]; }
 }
+/* (3.2) the sends of a groove that never had them: the synth lanes take the song's SPACE, the drums no delay and
+ * the same small reverb they always had (8 x 516 = 4128, near the old fixed 3932) */
+static void g_sends_default(fs_groove_t *g, uint8_t space)
+{
+    uint32_t t;
+    for (t = 0; t < G_NT; t++) {
+        if (t < M_HEX) { g->send_d[t] = 0; g->send_r[t] = 8; }
+        else { g->send_d[t] = space; g->send_r[t] = space; }
+    }
+}
+/* (3.2) a groove saved by v3.1 (G_VER 4) into g: WARP and GLIDE off, the sends from the song's SPACE */
+static void g_groove_from_v4(fs_groove_t *g, const fs_groove_v4_t *o, uint8_t space)
+{
+    uint32_t i, t;
+    uint8_t *d = (uint8_t *)g;
+    const uint8_t *s = (const uint8_t *)o;
+    for (i = 0; i < sizeof *o; i++) d[i] = s[i];   /* (v4 is the new struct's head: a prefix copy) */
+    g->ver = G_VER;
+    for (t = 0; t < G_NT; t++) g->warp[t] = 0;
+    for (t = 0; t < G_NSYN; t++) g->glide[t] = 0;
+    g_sends_default(g, space);
+}
 static void fs_groove_check(void)                /* (a loaded pattern: in range) */
 {
     uint32_t t, s, k;
@@ -368,6 +411,12 @@ static void fs_groove_check(void)                /* (a loaded pattern: in range)
     if (fs_g.swing < 50u || fs_g.swing > 75u) fs_g.swing = 60;
     fs_g.mute &= (uint16_t)((1u << G_NT) - 1u);
     for (t = 0; t < G_NT; t++) if (fs_g.llen[t] > G_NS) fs_g.llen[t] = 0;
+    for (t = 0; t < G_NT; t++) {
+        if (fs_g.warp[t] > 1u) fs_g.warp[t] = 0;
+        if (fs_g.send_d[t] > 127u) fs_g.send_d[t] = 127;
+        if (fs_g.send_r[t] > 127u) fs_g.send_r[t] = 127;
+    }
+    for (t = 0; t < G_NSYN; t++) if (fs_g.glide[t] > 127u) fs_g.glide[t] = 127;
     if (fs_g.pages < 1u || fs_g.pages > 4u) fs_g.pages = 1;
     for (t = 0; t < G_NSYN; t++) for (k = 0; k < 14u; k++) if (fs_g.snd[t][k] > 127u) fs_g.snd[t][k] = 64;
     for (t = 0; t < G_NT; t++) for (k = 0; k < G_NPARAM; k++) if (fs_g.prm[t][k] > 127u) fs_g.prm[t][k] = 64;
@@ -776,6 +825,8 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
     const int32_t lp = FS_KIT_LP[kn];
     const uint32_t sh = kit->bits < 16u ? 17u - kit->bits : 0u;   /* the crush: bits off a Q16 sample */
     uint32_t play = fs_play, i, t;
+    int32_t dsend_d[G_ND], rsend_d[G_ND];              /* (3.2) the drums' send coefficients, this block */
+    for (t = 0; t < G_ND; t++) { dsend_d[t] = mul16((int32_t)fs_g.send_d[t] * 516, 36045); rsend_d[t] = (int32_t)fs_g.send_r[t] * 516; }
     if (play && !g_prev_play) { fs_gstep = -1; fs_gq = -1; g_left = 0; g_clk_n = 0; G_RT(0xFAu);
         for (t = 0; t < G_NT; t++) { fs_skip[t] = -1; fs_tstep[t] = -1; g_pqn[t] = 0; } }
     if (!play && g_prev_play) { g_release_all(); g_midi_all_off(); fs_gstep = -1; fs_gq = -1; g_clk_n = 0; G_RT(0xFCu);
@@ -806,9 +857,15 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
                     uint32_t ll;
                     if (q % d) continue;
                     ll = g_llen(t);                  /* (v2.9) the lane's own length: it loops on its own */
-                    st = (q / d) % ll;
-                    loop = (q / d) / ll;
+                    if (fs_g.warp[t]) {              /* (3.2) WARP: the lane's steps spread across one 16-step page */
+                        st = ((q / d) % G_PS) * ll / G_PS;
+                        loop = (q / d) / G_PS;
+                    } else {
+                        st = (q / d) % ll;
+                        loop = (q / d) / ll;
+                    }
                     first = fs_tstep[t] < 0;
+                    if (fs_g.warp[t] && !first && st == (uint32_t)fs_tstep[t]) continue;   /* the step hasn't advanced */
                     fs_tstep[t] = (int32_t)st;
                     L = (int32_t)(d * fs_step_samples() / 2u);   /* the lane's step, in samples */
                     nd = fs_stx.nud[t][st];
@@ -852,6 +909,8 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
                 int32_t s = g_tick(&g_dv[t]);
                 if ((fs_sc_mask & 0x10u) && t != fs_sc_src) s = mul16(s, scg);   /* (the sidechain: not the source drum) */
                 l += mul16(s, g_dv[t].gl); r += mul16(s, g_dv[t].gr);
+                fs_dsend[0][i] += mul16(s, dsend_d[t]);   /* (3.2) the drum's sends (core 0: the drums render here) */
+                fs_rsend[0][i] += mul16(s, rsend_d[t]);
             }
         if (kit->drive > ONE) {                 /* the kit: saturation -> the sampler's crush -> the lowpass */
             l = mul16(fs_softclip(mul16(l, kit->drive)), kit->back);
