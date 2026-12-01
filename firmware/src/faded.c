@@ -808,8 +808,7 @@ static void strip_text(uint32_t y, uint32_t h, const felucca_font_t *f, const ch
 }
 static void draw_head(void)
 {
-    lcd_fill(0, 0, 240, 240, C_BG);
-    strip_text(4, 18, &FONT_S, "FADED  SIGNAL", C_TEAL);
+    lcd_fill(0, 0, 240, 240, C_BG);              /* ((v2.9) no title on every page: the boot shows it) */
 }
 static uint32_t toast_t;                         /* a message over the name for a moment (SAVE, the kit) */
 static char toast[32];
