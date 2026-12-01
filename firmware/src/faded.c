@@ -1626,7 +1626,7 @@ static void app_main(void)
                 }
                 continue;
             }
-            if (page != PG_GROOVE && drum_keys) { drum_key(k); continue; }
+            if (page != PG_GROOVE && drum_keys && !black_key(k)) { drum_key(k); continue; }   /* (black keys: still the synth's chords) */
             if (page != PG_GROOVE) { key_down(k); continue; }
             if (!black_key(k)) {                 /* a step (of the page shown): on now; one already on goes off when
                                                   * let go, unless a knob locked something meanwhile */
