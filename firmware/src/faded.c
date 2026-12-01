@@ -869,6 +869,89 @@ static void draw_page(uint32_t pg)
     }
     cv_blit(0, 84);
 }
+/* ---- (v2.9) HOME (TONE): the name big, the four knobs as arcs, the key below */
+static uint32_t rec_arm;                         /* (SEQ REC's, below) */
+static void tone_knob(uint32_t c, const char **name, char *s, uint32_t *v)
+{
+    const int32_t p = PAGE_P[PG_TONE][c];
+    *v = set.p[p];
+    *name = P_NAME[p];
+    if (p == P_WAVE && eng.live == 2u) { *name = "PATCH"; put_u(s, *v * FS_DX_N / 128u + 1u); }
+    else if (p == P_WAVE && eng.live == 1u) { *name = "RATIO"; put(s, FS_FM_RATIO_NAME[*v * 12u / 128u]); }
+    else put_u(s, *v);
+}
+static void home_arc(int32_t cx, int32_t cy, int32_t r, uint32_t v)   /* 270 degrees, lower left round to lower right */
+{
+    const uint32_t N = 54u, lit = v * N / 127u;
+    uint32_t i;
+    for (i = 0; i <= N; i++) {
+        uint32_t ph = 0x60000000u + (uint32_t)(((uint64_t)0xC0000000u * i) / N);   /* 135 .. 405 degrees */
+        int32_t x = cx + ((r * fs_sin(ph + 0x40000000u)) >> 15), y = cy + ((r * fs_sin(ph)) >> 15);
+        cv_rect(x - 1, y - 1, 3, 3, i <= lit && v ? C_TEAL : C_BAR);
+    }
+}
+static void draw_home(void)
+{
+    static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX"};
+    char s[48], nm[40], *p;
+    const char *n = nm;
+    uint32_t c, v;
+    /* the top: the sound's place and engine, the transport; then the name, one line or two */
+    cv_begin(240, 96, C_BG);
+    if (is_user(set.preset)) p = put_u(put(s, "USER "), set.preset - NPRESET + 1u);
+    else p = put_u(put(put_u(s, set.preset + 1u), " / "), NPRESET);
+    put(put(p, "  "), EN[eng.live % FS_NENG]);
+    cv_text(10, 4, &FONT_S, s, C_FAINT);
+    if (rec_arm || fs_play) {
+        const char *t = rec_arm ? "REC" : "PLAY";
+        cv_text(230 - text_w(&FONT_S, t), 4, &FONT_S, t, rec_arm ? C_ACC : C_TEAL);
+    }
+    if (toast_t) n = toast; else preset_name(nm, set.preset);
+    if (text_w(&FONT_L, n) <= 220) cv_text(10, 40, &FONT_L, n, toast_t ? C_ACC : C_CREAM);
+    else {                                       /* two lines: the last space the first line fits up to */
+        char a[40];
+        uint32_t k, cut = 0;
+        for (k = 0; n[k] && k < 39u; k++) {
+            a[k] = 0;                            /* a: the name up to this space */
+            if (n[k] == ' ' && k && text_w(&FONT_L, a) <= 220) cut = k;
+            a[k] = n[k];
+        }
+        if (cut) {
+            a[cut] = 0;
+            cv_text(10, 26, &FONT_L, a, toast_t ? C_ACC : C_CREAM);
+            n += cut + 1u;
+        }
+        cv_text(10, cut ? 58 : 40, text_w(&FONT_L, n) <= 220 ? &FONT_L : &FONT_S, n, toast_t ? C_ACC : C_CREAM);
+    }
+    cv_rect(10, 94, 220, 1, C_BAR);
+    cv_blit(0, 0);
+    /* the knobs */
+    cv_begin(240, 96, C_BG);
+    for (c = 0; c < 4u; c++) {
+        const char *kn;
+        int32_t cx = 30 + (int32_t)c * 60;
+        s[0] = 0;
+        tone_knob(c, &kn, s, &v);
+        home_arc(cx, 40, 22, v);
+        cv_text(cx - text_w(&FONT_S, s) / 2, 32, &FONT_S, s, C_CREAM);
+        cv_text(cx - text_w(&FONT_S, kn) / 2, 70, &FONT_S, kn, C_FAINT);
+    }
+    cv_blit(0, 96);
+    /* the key, the scale, the octave, the tempo */
+    cv_begin(240, 48, C_BG);
+    for (c = 0; c < 3u; c++) {                   /* roomy; then tight; then without the tempo */
+        const char *g = c ? " " : "  ";
+        p = put(s, NOTE_NAME[set.root]); p = put(p, " "); p = put(p, SCALE[set.scale].name);
+        p = put_u(put(put(p, g), "OCT "), set.oct);
+        if (c < 2u) { p = put_u(put(p, g), set.bpm); p = put(p, " BPM"); }
+        if (set.mode) p = put(put(p, g), "CHROM");
+        if (set.arp) p = put(put(p, g), "ARP");
+        if (drum_keys) p = put(put(p, g), "DRUMS");
+        if (text_w(&FONT_S, s) <= 236) break;
+    }
+    cv_text((240 - text_w(&FONT_S, s)) / 2, 18, &FONT_S, s, C_FAINT);
+    cv_blit(0, 192);
+}
 static void draw_scope(uint32_t run, int32_t step)
 {
     uint32_t i, w = fs_scope_w, n = g_len();
@@ -1827,6 +1910,14 @@ static void app_main(void)
             idle_ok = 0;
             continue;
         }
+        if (page == PG_TONE) {                   /* (v2.9) HOME: all its own, the whole screen */
+            sig = set.preset | eng.live << 8 | set.root << 10 | set.scale << 14 | set.oct << 19 | set.mode << 22 | set.arp << 23
+                | drum_keys << 24 | rec_arm << 25 | fs_play << 26 | (toast_t != 0u) << 27;
+            sig = sig * 31u + set.bpm + (toast_t & 0xFFFu) * 977u;
+            for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
+            if (page_drawn != PG_TONE || sig != page_sig) { page_drawn = PG_TONE; page_sig = sig; draw_home(); }
+        } else {
+        if (page_drawn == PG_TONE) { draw_head(); name_drawn = info_drawn = ~0u; page_drawn = ~0u; }   /* (from HOME: all again) */
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
         if (page != page_drawn && page_drawn != NPAGE) lcd_fill(0, 82, 240, 158, C_BG);   /* another page: what the last one left goes first */
         {
@@ -1878,6 +1969,7 @@ static void app_main(void)
             sig = sig * 31u + side_bank + REC_FREE * 7u;
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
+        }
         }
         idle_ok = 0;
         if (pat_moved) { pat_moved = 0; pat_dirty = 1; g_dirty = 1; }   /* (the ISR moved to another pattern) */
