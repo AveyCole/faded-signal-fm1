@@ -105,6 +105,16 @@ int main(void)
         pat_store(pat_cur);
         CHECK7(&pat[2], "v2.8 song C widened, playing");
     }
+    /* (v2.9) a lane's own length: KICK on step 1 of a 3-step lane, in a 16-step pattern: 0 3 6 9 12 15 */
+    {   uint32_t kicks = 0, snares = 0;
+        fs_play = 0; run(256);
+        blank(); pat_chain = 0; pat_next = -1; fs_g.steps[M_KICK][0] = 1u; fs_g.steps[M_SNARE][0] = 1u; fs_g.llen[M_KICK] = 3;
+        g_fire_n = 0; g_hs = 0; fs_play = 1; run(BAR - 300);
+        for (i = 0; i < g_fire_n; i++) { if (g_fire_t[i] == M_KICK) kicks++; if (g_fire_t[i] == M_SNARE) snares++; }
+        printf("lane length 3 over a bar: %u kicks, %u snare\n", (unsigned)kicks, (unsigned)snares);
+        CHECK(kicks == 6u && snares == 1u, "lane length");
+        fs_play = 0; run(256); fs_g.llen[M_KICK] = 0;
+    }
     puts(fails ? "FAILED" : "all pattern tests pass");
     return (int)fails;
 }

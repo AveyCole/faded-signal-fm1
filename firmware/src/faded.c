@@ -1055,7 +1055,7 @@ static void take_commit(void)
     {                                            /* the step heard, in the lane's own steps (its speed) */
         uint32_t d = g_div(t), st = take.q / d, pos = ((take.q % d) * 1024u + take.qf) / d;
         take.early = pos >= 512u;                /* nearer the lane's next step than this one */
-        s = (int32_t)((st + take.early) % g_len());
+        s = (int32_t)((st + take.early) % g_llen(t));
         if (REC_FREE) fs_stx.nud[t][s] = rec_nudge(pos);   /* (v2.9) FREE: as played, on NUDGE's 24ths */
         ms = fm1_ms - take.t0;                  /* how long it was held, in the lane's steps (a 32nd: 7500 / bpm ms) */
         len = (ms * fs_bpm + 3750u * d) / (7500u * d);
@@ -1085,7 +1085,7 @@ static void drum_key(uint32_t k)
     fs_drum_live |= (uint8_t)(1u << t);
     if (rec_arm && fs_play && fs_gq >= 0) {
         uint32_t d = g_div(t), q = (uint32_t)fs_gq, st = q / d, pos = ((q % d) * 1024u + fs_qfrac) / d, early = pos >= 512u;
-        uint32_t s = (st + early) % g_len();
+        uint32_t s = (st + early) % g_llen(t);
         g_set(t, s, 1);
         if (REC_FREE) fs_stx.nud[t][s] = rec_nudge(pos);
         if (early) fs_skip[t] = (int8_t)s;      /* (heard already: not again when the step comes) */
@@ -1115,7 +1115,7 @@ static void rec_off(uint32_t note)
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
 static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "HEX", "CHD", "FM"};
 static const char *const G_PNAME[5][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
-                                          {"SPEED", "MIDI", "NOTE", ""}, {"PATTERN", "CHAIN", "REPEAT", ""}};
+                                          {"SPEED", "LENGTH", "MIDI", "NOTE"}, {"PATTERN", "CHAIN", "REPEAT", ""}};
 static uint32_t g_track = M_KICK, g_bank, g_view;
 static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
@@ -1138,7 +1138,7 @@ static void draw_grows(uint32_t t0, uint32_t t1, int32_t ps)
             uint32_t st = g_view * G_PS + s, on = g_on(t, st);
             uint16_t c = on ? (muted ? C_FAINT : t == g_track ? C_ACC : C_TEAL) : C_BAR;
             if (ps >= 0 && (int32_t)st == fs_tstep[t]) c = on ? C_CREAM : C_FAINT;   /* (each lane: its own playhead) */
-            if (st >= g_len()) c = on ? C_FAINT : RGB(28, 30, 40);   /* (past the pattern's end) */
+            if (st >= g_llen(t)) c = on ? C_FAINT : RGB(28, 30, 40);   /* (past the lane's end) */
             cv_rect(36 + (int32_t)s * 13, y, 11, 11, c);
             if (on && g_locked(t, st)) cv_rect(36 + (int32_t)s * 13 + 4, y + 4, 3, 4, C_BG);   /* a p-lock: a dot */
             if ((int32_t)st == g_held && t == g_track) cv_rect(36 + (int32_t)s * 13, y + 9, 11, 2, C_CREAM);   /* held */
@@ -1198,9 +1198,12 @@ static void draw_gparams(void)
             else if (c == 1u) { put(s, CH[pat_chain]); v = pat_chain * 127u / (NPAT - 1u); }
             else if (c == 2u) { put(put_u(s, pat_rep), "X"); v = pat_rep * 127u / 8u; }
             else continue;
+        } else if (g_bank == 3u && c == 1u) {    /* (v2.9) the lane's own length, in its steps */
+            if (fs_g.llen[g_track]) put_u(s, fs_g.llen[g_track]); else put(put_u(s, g_len()), " PAT");
+            v = g_llen(g_track) * 127u / G_NS;
         } else if (g_bank == 3u && c) {          /* the track's MIDI out: its channel, a drum's note */
-            if (c == 1u) { if (fs_midi.ch[g_track]) put_u(s, fs_midi.ch[g_track]); else put(s, "OFF"); v = fs_midi.ch[g_track] * 127u / 16u; }
-            else if (c == 2u && g_track < G_ND) { put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
+            if (c == 2u) { if (fs_midi.ch[g_track]) put_u(s, fs_midi.ch[g_track]); else put(s, "OFF"); v = fs_midi.ch[g_track] * 127u / 16u; }
+            else if (c == 3u && g_track < G_ND) { put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
             else continue;
         } else if (g_bank == 3u) {               /* the lane's speed */
             put(s, G_SPD_NAME[fs_lane.spd[g_track]]); v = (G_NSPD - 1u - fs_lane.spd[g_track]) * 127u / (G_NSPD - 1u);
@@ -1924,9 +1927,12 @@ static void app_main(void)
                     else if (k == 1u) pat_chain = (uint8_t)clampi((int32_t)pat_chain + e, 0, NPAT - 1);
                     else if (k == 2u) pat_rep = (uint8_t)clampi((int32_t)pat_rep + e, 1, 8);
                     pat_dirty = 1;
+                } else if (g_bank == 3u && k == 1u) {   /* (v2.9) LENGTH: 1..64 (at the pattern's: follows it) */
+                    int32_t x = clampi((int32_t)g_llen(g_track) + e, 1, (int32_t)G_NS);
+                    fs_g.llen[g_track] = (uint8_t)((uint32_t)x == g_len() ? 0 : x);
                 } else if (g_bank == 3u && k) {  /* the track's MIDI out: its channel (OFF, 1-16), a drum's note */
-                    if (k == 1u) fs_midi.ch[g_track] = (uint8_t)clampi((int32_t)fs_midi.ch[g_track] + e, 0, 16);
-                    else if (k == 2u && g_track < G_ND) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);
+                    if (k == 2u) fs_midi.ch[g_track] = (uint8_t)clampi((int32_t)fs_midi.ch[g_track] + e, 0, 16);
+                    else if (k == 3u && g_track < G_ND) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);
                 } else if (g_bank == 3u) {       /* the lane's speed */
                     if (k == 0u) fs_lane.spd[g_track] = (uint8_t)clampi((int32_t)fs_lane.spd[g_track] - e, 0, G_NSPD - 1);
                 } else if (k < 2u && g_held >= 0) {   /* the held step's VOL / PAN locks */

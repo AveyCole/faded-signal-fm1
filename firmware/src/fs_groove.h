@@ -38,6 +38,7 @@ typedef struct {
     int8_t iv[G_NS][G_CHORD_MAX];               /* ... above the step's note */
     uint8_t preset[G_NSYN];                     /* the synth lanes: the preset they play + 1 (0: recorded / the keys') */
     uint8_t pad[3];
+    uint8_t llen[G_NT];                         /* (v2.9) each lane's own length in its steps, 1..64 (0: the pattern's) */
 } fs_groove_t;
 typedef struct {                                /* the groove as saved by v2.0 .. v2.8 (G_VER 3): 7 tracks */
     uint8_t ver, kit, swing, mute;
@@ -91,6 +92,7 @@ static void g_set(uint32_t t, uint32_t s, uint32_t on)
     else fs_g.steps[t][s >> 4] &= (uint16_t)~(1u << (s & 15u));
 }
 static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4u : fs_g.pages) * G_PS; }
+static uint32_t g_llen(uint32_t t) { uint32_t l = fs_g.llen[t]; return l && l <= G_NS ? l : g_len(); }   /* (v2.9) a lane's length */
 
 /* p-locks: a step's own PITCH DECAY COLOR SHAPE VOL PAN (0 = the track's, else the value + 1). Saved apart (blob 2), so a
  * groove from before them loads as it was. */
@@ -365,6 +367,7 @@ static void fs_groove_check(void)                /* (a loaded pattern: in range)
     if (fs_g.kit >= G_NKIT) fs_g.kit = 0;
     if (fs_g.swing < 50u || fs_g.swing > 75u) fs_g.swing = 60;
     fs_g.mute &= (uint16_t)((1u << G_NT) - 1u);
+    for (t = 0; t < G_NT; t++) if (fs_g.llen[t] > G_NS) fs_g.llen[t] = 0;
     if (fs_g.pages < 1u || fs_g.pages > 4u) fs_g.pages = 1;
     for (t = 0; t < G_NSYN; t++) for (k = 0; k < 14u; k++) if (fs_g.snd[t][k] > 127u) fs_g.snd[t][k] = 64;
     for (t = 0; t < G_NT; t++) for (k = 0; k < G_NPARAM; k++) if (fs_g.prm[t][k] > 127u) fs_g.prm[t][k] = 64;
@@ -800,16 +803,18 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
                 for (t = 0; t < G_NT; t++) {
                     uint32_t d = g_div(t), st, nx, loop, first;
                     int32_t L, nd;
+                    uint32_t ll;
                     if (q % d) continue;
-                    st = (q / d) % len;
-                    loop = (q / d) / len;
+                    ll = g_llen(t);                  /* (v2.9) the lane's own length: it loops on its own */
+                    st = (q / d) % ll;
+                    loop = (q / d) / ll;
                     first = fs_tstep[t] < 0;
                     fs_tstep[t] = (int32_t)st;
                     L = (int32_t)(d * fs_step_samples() / 2u);   /* the lane's step, in samples */
                     nd = fs_stx.nud[t][st];
                     if (fs_skip[t] == (int8_t)st) fs_skip[t] = -1;
                     else if (nd >= 0 || first) g_sched(t, st, loop, nd > 0 ? nd * L / 24 : 0, L);   /* (early ones: below, a step ahead) */
-                    nx = (st + 1u) % len;
+                    nx = (st + 1u) % ll;
                     nd = fs_stx.nud[t][nx];
                     if (nd < 0) g_sched(t, nx, nx ? loop : loop + 1u, L + nd * L / 24, L);
                 }
