@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* (3.2) the v3.1 groove (G_VER 4) migrates into the new struct: WARP and GLIDE
  * off, the synth sends from the song's SPACE, the drums no delay and the
- * same small reverb. */
+ * same small reverb. (3.3) HUMANIZE off too. */
 #define main faded_main
 #include "../firmware/src/faded.c"
 #undef main
@@ -19,7 +19,7 @@ int main(void)
     old.prm[M_HEX][G_VOL] = 100; old.note[0][4] = 65;
     g_groove_from_v4(&g, &old, 90);
     printf("migrated: ver %u kit %u swing %u pages %u\n", (unsigned)g.ver, (unsigned)g.kit, (unsigned)g.swing, (unsigned)g.pages);
-    CHECK(g.ver == G_VER, "version bumped to 5");
+    CHECK(g.ver == G_VER, "version bumped to 7");
     CHECK(g.kit == 2u && g.swing == 62u && g.pages == 2u, "the old fields survive");
     CHECK(g.llen[M_HEX] == 3u && g.llen[M_KICK] == 5u, "the lane lengths survive");
     CHECK(g.prm[M_HEX][G_VOL] == 100u && g.note[0][4] == 65u, "the params and notes survive");
@@ -29,9 +29,11 @@ int main(void)
         else { CHECK(g.send_d[t] == 90u, "synths: delay send from SPACE"); CHECK(g.send_r[t] == 90u, "synths: reverb send from SPACE"); }
     }
     for (t = 0; t < G_NSYN; t++) CHECK(g.glide[t] == 0u, "GLIDE off after migration");
-    /* the struct grew by exactly the new fields (30 bytes), so a v4 blob is a prefix */
-    printf("sizeof v4 %u, sizeof v5 %u\n", (unsigned)sizeof(fs_groove_v4_t), (unsigned)sizeof(fs_groove_t));
-    CHECK(sizeof(fs_groove_t) == sizeof(fs_groove_v4_t) + 30u, "v5 is v4 plus 30 bytes");
+    for (t = 0; t < G_NT; t++) CHECK(g.hum[t] == 0u, "HUMANIZE off after migration");
+    CHECK(g.bpm == 0u, "no tempo of its own after migration");
+    /* the struct grew by exactly the new fields (30 for 3.2, 9 humanize and a pad byte), so a v4 blob is a prefix */
+    printf("sizeof v4 %u, sizeof v7 %u\n", (unsigned)sizeof(fs_groove_v4_t), (unsigned)sizeof(fs_groove_t));
+    CHECK(sizeof(fs_groove_t) == sizeof(fs_groove_v4_t) + 50u, "v8 is v4 plus 50 bytes");
     puts(fails ? "FAILED" : "all migration tests pass");
     return (int)fails;
 }

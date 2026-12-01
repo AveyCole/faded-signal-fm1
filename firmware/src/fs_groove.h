@@ -19,7 +19,7 @@
 #define G_CHORD_MAX 5u                          /* a played chord's notes (the FM-1 has 8 voices) */
 #define G_NKIT 15u                              /* the 15th: the user's samples (when a kit is in the flash) */
 #define G_KIT_USER 14u
-#define G_VER 5u                                /* 2: 64 steps, HEX / CHORD sounds of their own; 3: the FM lane; 4: DR5 DR6; 5: WARP, per-track sends, GLIDE */
+#define G_VER 8u                                /* 2: 64 steps, HEX / CHORD sounds of their own; 3: the FM lane; 4: DR5 DR6; 5: WARP, per-track sends, GLIDE; 6: HUMANIZE; 7: per-pattern TEMPO; 8: per-pattern PAGE LENGTH */
 enum { G_PITCH, G_DECAY, G_COLOR, G_SHAPE, G_VOL, G_PAN, G_NPARAM };
 enum { M_KICK, M_SNARE, M_METAL, M_PERC, M_DR5, M_DR6, M_HEX, M_CHORD, M_FM };   /* M_FM: a second HEX, its own sound (FM's) */
 static uint32_t g_t7(uint32_t t) { return t < 4u ? t : t + 2u; }   /* a v2.8 track's place now */
@@ -41,6 +41,72 @@ typedef struct {                                /* the groove as saved by v3.1 (
     uint8_t llen[G_NT];
 } fs_groove_v4_t;
 
+typedef struct {                                /* the groove as saved by 3.2 (G_VER 5): 9 tracks, WARP / sends / GLIDE */
+    uint8_t ver, kit, swing, pad0;
+    uint16_t mute;
+    uint16_t steps[G_NT][4];
+    uint8_t pages, snd_ok;
+    uint8_t snd[G_NSYN][14];
+    uint8_t prm[G_NT][G_NPARAM];
+    uint8_t note[G_NSYN][G_NS];
+    uint8_t len[G_NSYN][G_NS];
+    uint8_t deflen[G_NSYN];
+    uint8_t nv[G_NS];
+    int8_t iv[G_NS][G_CHORD_MAX];
+    uint8_t preset[G_NSYN];
+    uint8_t pad[3];
+    uint8_t llen[G_NT];
+    uint8_t warp[G_NT];
+    uint8_t send_d[G_NT];
+    uint8_t send_r[G_NT];
+    uint8_t glide[G_NSYN];
+} fs_groove_v5_t;
+
+typedef struct {                                /* the groove as saved by 3.3 (G_VER 6): 9 tracks, WARP / sends / GLIDE / HUMANIZE */
+    uint8_t ver, kit, swing, pad0;
+    uint16_t mute;
+    uint16_t steps[G_NT][4];
+    uint8_t pages, snd_ok;
+    uint8_t snd[G_NSYN][14];
+    uint8_t prm[G_NT][G_NPARAM];
+    uint8_t note[G_NSYN][G_NS];
+    uint8_t len[G_NSYN][G_NS];
+    uint8_t deflen[G_NSYN];
+    uint8_t nv[G_NS];
+    int8_t iv[G_NS][G_CHORD_MAX];
+    uint8_t preset[G_NSYN];
+    uint8_t pad[3];
+    uint8_t llen[G_NT];
+    uint8_t warp[G_NT];
+    uint8_t send_d[G_NT];
+    uint8_t send_r[G_NT];
+    uint8_t glide[G_NSYN];
+    uint8_t hum[G_NT];
+} fs_groove_v6_t;
+
+typedef struct {                                /* the groove as saved by 3.4 (G_VER 7): 9 tracks, WARP / sends / GLIDE / HUMANIZE / per-pattern TEMPO */
+    uint8_t ver, kit, swing, pad0;
+    uint16_t mute;
+    uint16_t steps[G_NT][4];
+    uint8_t pages, snd_ok;
+    uint8_t snd[G_NSYN][14];
+    uint8_t prm[G_NT][G_NPARAM];
+    uint8_t note[G_NSYN][G_NS];
+    uint8_t len[G_NSYN][G_NS];
+    uint8_t deflen[G_NSYN];
+    uint8_t nv[G_NS];
+    int8_t iv[G_NS][G_CHORD_MAX];
+    uint8_t preset[G_NSYN];
+    uint8_t pad[3];
+    uint8_t llen[G_NT];
+    uint8_t warp[G_NT];
+    uint8_t send_d[G_NT];
+    uint8_t send_r[G_NT];
+    uint8_t glide[G_NSYN];
+    uint8_t hum[G_NT];
+    uint8_t bpm;
+} fs_groove_v7_t;
+
 typedef struct {
     uint8_t ver, kit, swing, pad0;
     uint16_t mute;                              /* bit t */
@@ -60,6 +126,9 @@ typedef struct {
     uint8_t send_d[G_NT];                       /* (3.2) the lane's delay send, 0..127 */
     uint8_t send_r[G_NT];                       /* (3.2) the lane's reverb send, 0..127 */
     uint8_t glide[G_NSYN];                      /* (3.2) HEX, CHORD, FM: the lane's glide, 0..127 (0: off) */
+    uint8_t hum[G_NT];                          /* (3.3) HUMANIZE: the lane's timing and velocity wobble, 0..127 (0: off) */
+    uint8_t bpm;                                /* (3.4) the pattern's own tempo, 40..200 (0: follow the global tempo) */
+    uint8_t plen[G_NT];                         /* (3.4) each track's page length in steps, 1..16 (0: 16, the whole page) */
 } fs_groove_t;
 typedef struct {                                /* the groove as saved by v2.0 .. v2.8 (G_VER 3): 7 tracks */
     uint8_t ver, kit, swing, mute;
@@ -112,8 +181,9 @@ static void g_set(uint32_t t, uint32_t s, uint32_t on)
     if (on) fs_g.steps[t][s >> 4] |= (uint16_t)(1u << (s & 15u));
     else fs_g.steps[t][s >> 4] &= (uint16_t)~(1u << (s & 15u));
 }
-static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4u : fs_g.pages) * G_PS; }
-static uint32_t g_llen(uint32_t t) { uint32_t l = fs_g.llen[t]; return l && l <= G_NS ? l : g_len(); }   /* (v2.9) a lane's length */
+static uint32_t g_plen(uint32_t t) { uint32_t p = fs_g.plen[t]; return p >= 1u && p <= G_PS ? p : G_PS; }   /* (3.4) the track's page length in steps */
+static uint32_t g_len(void) { return (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4u : fs_g.pages) * G_PS; }   /* (the pattern: its pages of 16) */
+static uint32_t g_llen(uint32_t t) { uint32_t l = fs_g.llen[t]; return l && l <= G_NS ? l : (fs_g.pages < 1u ? 1u : fs_g.pages > 4u ? 4u : fs_g.pages) * g_plen(t); }   /* (v2.9) a lane's length: its own, else its pages of its page length */
 
 /* p-locks: a step's own PITCH DECAY COLOR SHAPE VOL PAN (0 = the track's, else the value + 1). Saved apart (blob 2), so a
  * groove from before them loads as it was. */
@@ -402,7 +472,43 @@ static void g_groove_from_v4(fs_groove_t *g, const fs_groove_v4_t *o, uint8_t sp
     g->ver = G_VER;
     for (t = 0; t < G_NT; t++) g->warp[t] = 0;
     for (t = 0; t < G_NSYN; t++) g->glide[t] = 0;
+    for (t = 0; t < G_NT; t++) g->hum[t] = 0;   /* (3.3) HUMANIZE off */
+    g->bpm = 0;   /* (3.4) follow the global tempo */
+    for (t = 0; t < G_NT; t++) g->plen[t] = 0;   /* (3.4) every track: the whole 16-step page */
     g_sends_default(g, space);
+}
+/* (3.3) a groove saved by 3.2 (G_VER 5) into g: HUMANIZE off */
+static void g_groove_from_v5(fs_groove_t *g, const fs_groove_v5_t *o)
+{
+    uint32_t i, t;
+    uint8_t *d = (uint8_t *)g;
+    const uint8_t *s = (const uint8_t *)o;
+    for (i = 0; i < sizeof *o; i++) d[i] = s[i];   /* (v5 is the new struct's head: a prefix copy) */
+    g->ver = G_VER;
+    for (t = 0; t < G_NT; t++) g->hum[t] = 0;
+    g->bpm = 0;   /* (3.4) follow the global tempo */
+    for (t = 0; t < G_NT; t++) g->plen[t] = 0;   /* (3.4) every track: the whole 16-step page */
+}
+/* (3.4) a groove saved by 3.3 (G_VER 6) into g: the tempo follows the global one */
+static void g_groove_from_v6(fs_groove_t *g, const fs_groove_v6_t *o)
+{
+    uint32_t i, t;
+    uint8_t *d = (uint8_t *)g;
+    const uint8_t *s = (const uint8_t *)o;
+    for (i = 0; i < sizeof *o; i++) d[i] = s[i];   /* (v6 is the new struct's head: a prefix copy) */
+    g->ver = G_VER;
+    g->bpm = 0;
+    for (t = 0; t < G_NT; t++) g->plen[t] = 0;
+}
+/* (3.4) a groove saved by 3.4 (G_VER 7) into g: the page is the whole 16 steps */
+static void g_groove_from_v7(fs_groove_t *g, const fs_groove_v7_t *o)
+{
+    uint32_t i, t;
+    uint8_t *d = (uint8_t *)g;
+    const uint8_t *s = (const uint8_t *)o;
+    for (i = 0; i < sizeof *o; i++) d[i] = s[i];   /* (v7 is the new struct's head: a prefix copy) */
+    g->ver = G_VER;
+    for (t = 0; t < G_NT; t++) g->plen[t] = 0;
 }
 static void fs_groove_check(void)                /* (a loaded pattern: in range) */
 {
@@ -415,7 +521,10 @@ static void fs_groove_check(void)                /* (a loaded pattern: in range)
         if (fs_g.warp[t] > 1u) fs_g.warp[t] = 0;
         if (fs_g.send_d[t] > 127u) fs_g.send_d[t] = 127;
         if (fs_g.send_r[t] > 127u) fs_g.send_r[t] = 127;
+        if (fs_g.hum[t] > 127u) fs_g.hum[t] = 127;
+        if (fs_g.plen[t] && (fs_g.plen[t] < 1u || fs_g.plen[t] > G_PS)) fs_g.plen[t] = 0;   /* (3.4) a bad page length: the whole page */
     }
+    if (fs_g.bpm && (fs_g.bpm < 40u || fs_g.bpm > 200u)) fs_g.bpm = 0;   /* (3.4) a bad tempo: follow the global one */
     for (t = 0; t < G_NSYN; t++) if (fs_g.glide[t] > 127u) fs_g.glide[t] = 127;
     if (fs_g.pages < 1u || fs_g.pages > 4u) fs_g.pages = 1;
     for (t = 0; t < G_NSYN; t++) for (k = 0; k < 14u; k++) if (fs_g.snd[t][k] > 127u) fs_g.snd[t][k] = 64;
@@ -743,6 +852,7 @@ static void g_push(uint32_t t, uint32_t st, int32_t w, uint32_t r)
     g_pq[t][g_pqn[t]].w = w; g_pq[t][g_pqn[t]].st = (uint8_t)st; g_pq[t][g_pqn[t]].r = (uint8_t)r;
     g_pqn[t]++; g_pend = 1;
 }
+static volatile uint32_t g_fill;                /* (3.4) PERFORMANCE FILL: steps left in the fill (0: off) */
 static int g_chance(uint32_t t, uint32_t st, uint32_t loop)
 {
     uint32_t c = fs_stx.cha[t][st] ? fs_stx.cha[t][st] : fs_stx.lcha[t], a, b;   /* the step's, else the lane's */
@@ -754,8 +864,10 @@ static int g_chance(uint32_t t, uint32_t st, uint32_t loop)
 static void g_sched(uint32_t t, uint32_t st, uint32_t loop, int32_t at, int32_t L)   /* a step's hits, from now */
 {
     uint32_t r, k;
-    if (!g_on(t, st) || (fs_g.mute >> t & 1u) || !g_chance(t, st, loop)) return;
+    if (!g_on(t, st) || (fs_g.mute >> t & 1u) || (!g_fill && !g_chance(t, st, loop))) return;   /* (3.4) FILL: every step fires */
+    if (fs_g.hum[t]) at += (int32_t)((fs_xr() % (uint32_t)(fs_g.hum[t] + 1u)) * (uint32_t)L / 508u);   /* (3.3) HUMANIZE: a fresh late push, up to a quarter step (L / 4 at 127) */
     r = fs_stx.rat[t][st] < 2u ? 1u : fs_stx.rat[t][st];
+    if (g_fill && r < 4u) r++;   /* (3.4) FILL: one more ratchet hit a step */
     for (k = 0; k < r; k++) g_push(t, st, at + (int32_t)k * L / (int32_t)r, r);
 }
 #ifdef DINGHY_HOST
@@ -803,6 +915,7 @@ static void g_fire(uint32_t t, uint32_t st, uint32_t r)
 #endif
     uint32_t v = fs_stx.vel[t][st];
     g_xvel = v ? (int32_t)(v * v) * 4 : ONE;
+    if (fs_g.hum[t]) g_xvel = mul16(g_xvel, ONE - (int32_t)((fs_xr() % (uint32_t)(fs_g.hum[t] + 1u)) * 32768 / 127));   /* (3.3) HUMANIZE: a fresh softer hit, down to half */
     g_xmvel = (uint8_t)(v ? v : 100u);
     g_xdiv = r;
     if (t >= M_HEX) g_trigger_synth(t, st); else g_trigger_drum(t, st);
@@ -854,18 +967,18 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
                 for (t = 0; t < G_NT; t++) {
                     uint32_t d = g_div(t), st, nx, loop, first;
                     int32_t L, nd;
-                    uint32_t ll;
+                    uint32_t ll, pl = g_plen(t);   /* (3.4) the track's page length in steps */
                     if (q % d) continue;
                     ll = g_llen(t);                  /* (v2.9) the lane's own length: it loops on its own */
-                    if (fs_g.warp[t]) {              /* (3.2) WARP: the lane's steps spread across one 16-step page */
-                        st = ((q / d) % G_PS) * ll / G_PS;
-                        loop = (q / d) / G_PS;
+                    if (fs_g.warp[t] && ll < pl) {   /* (3.4) WARP: a short lane's steps spread across one page of the track's length; a lane already the page or a multiple of it plays as it is */
+                        st = ((q / d) % pl) * ll / pl;
+                        loop = (q / d) / pl;
                     } else {
                         st = (q / d) % ll;
                         loop = (q / d) / ll;
                     }
                     first = fs_tstep[t] < 0;
-                    if (fs_g.warp[t] && !first && st == (uint32_t)fs_tstep[t]) continue;   /* the step hasn't advanced */
+                    if (fs_g.warp[t] && ll < pl && !first && st == (uint32_t)fs_tstep[t]) continue;   /* the step hasn't advanced */
                     fs_tstep[t] = (int32_t)st;
                     L = (int32_t)(d * fs_step_samples() / 2u);   /* the lane's step, in samples */
                     nd = fs_stx.nud[t][st];
@@ -881,7 +994,7 @@ static void fs_groove(int32_t *dl, int32_t *dr, uint32_t n)
                     g_clk_left = g_clk_int; g_clk_n = 5;
                 }
                 g_left += g_steplen8(q >> 1) / 2;   /* (swing: on the 16ths) */
-                if (!(q & 1u)) fs_gstep = (int32_t)((q >> 1) % len);   /* the 1X step */
+                if (!(q & 1u)) { fs_gstep = (int32_t)((q >> 1) % len); if (g_fill) g_fill--; }   /* the 1X step; (3.4) FILL: a step nearer the end */
                 fs_gq = (int32_t)q;
             }
             if (g_pend) {                       /* the hits whose time has come */

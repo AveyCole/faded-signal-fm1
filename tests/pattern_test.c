@@ -11,7 +11,7 @@ int main(void)
 {
     const uint32_t S = 661500u / 120u, BAR = S * 16u;
     uint32_t i, k;
-    fs_bpm = 120; fs_play = 0; run(256);
+    fs_bpm = 120; set.bpm = 120; fs_play = 0; run(256);   /* (3.4) the tempo: the tests time in 16ths at 120, so the global tempo is 120 too */
     blank(); pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1; pat_store(0);
     fs_g.steps[M_KICK][0] = 1u;                         /* A: kick on 1 */
     pat_pick(1);                                        /* stopped: B now, a copy of A */
@@ -108,6 +108,7 @@ int main(void)
     /* (v2.9) a lane's own length: KICK on step 1 of a 3-step lane, in a 16-step pattern: 0 3 6 9 12 15 */
     {   uint32_t kicks = 0, snares = 0;
         fs_play = 0; run(256);
+        set.bpm = 120; fs_bpm = 120;   /* (3.4) the song tests before this one leave the global tempo elsewhere */
         blank(); pat_chain = 0; pat_next = -1; fs_g.steps[M_KICK][0] = 1u; fs_g.steps[M_SNARE][0] = 1u; fs_g.llen[M_KICK] = 3;
         g_fire_n = 0; g_hs = 0; fs_play = 1; run(BAR - 300);
         for (i = 0; i < g_fire_n; i++) { if (g_fire_t[i] == M_KICK) kicks++; if (g_fire_t[i] == M_SNARE) snares++; }

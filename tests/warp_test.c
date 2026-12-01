@@ -70,6 +70,49 @@ int main(void)
     fs_play = 1; run((uint32_t)(S * 16 * 2));
     printf("warp 3-step, only step 0: %u hits\n", (unsigned)g_fire_n);
     CHECK(g_fire_n == 2u, "warp with only step 0 set: one hit per page");
+    /* (3.4) WARP on a lane already a multiple of 16: nothing changes. A
+     * 32-step lane with every step set plays all 32 steps over 2 pages,
+     * warp on or off (before the fix it skipped every other step). */
+    reset();
+    fs_g.pages = 2;
+    fs_g.steps[M_KICK][0] = 0xFFFFu; fs_g.steps[M_KICK][1] = 0xFFFFu;
+    fs_g.llen[M_KICK] = 32; fs_g.warp[M_KICK] = 1;
+    fs_play = 1; run((uint32_t)(S * 32 - 256));
+    printf("warp 32-step, 2 pages: %u hits\n", (unsigned)g_fire_n);
+    CHECK(g_fire_n == 32u, "warp on a 32-step lane: all 32 steps play, none skipped");
+    reset();
+    fs_g.pages = 2;
+    fs_g.steps[M_KICK][0] = 0xFFFFu; fs_g.steps[M_KICK][1] = 0xFFFFu;
+    fs_g.llen[M_KICK] = 32; fs_g.warp[M_KICK] = 0;
+    fs_play = 1; run((uint32_t)(S * 32 - 256));
+    printf("no warp, 32-step, 2 pages: %u hits\n", (unsigned)g_fire_n);
+    CHECK(g_fire_n == 32u, "no warp, 32-step: the same 32 hits (warp is a no-op here)");
+    /* (3.4) WARP on a 16-step lane: a no-op (the same hits, warp on or off) */
+    reset();
+    fs_g.steps[M_KICK][0] = 0xFFFFu;
+    fs_g.llen[M_KICK] = 16; fs_g.warp[M_KICK] = 1;
+    fs_play = 1; run((uint32_t)(S * 16 - 256));
+    printf("warp 16-step, 1 page: %u hits\n", (unsigned)g_fire_n);
+    CHECK(g_fire_n == 16u, "warp on a 16-step lane: all 16 steps play");
+    /* (3.4) POLYMETER: a track loops on its own length, whatever the page
+     * is. A 12-step snare with only step 0 set hits at 0, 12, 24, 36 over
+     * three 16-step pages, not on the page's own grid. */
+    reset();
+    fs_g.pages = 3;
+    fs_g.steps[M_SNARE][0] = 1u;
+    fs_g.llen[M_SNARE] = 12;
+    fs_play = 1; run((uint32_t)(S * 48 - 256));
+    printf("12-step snare, 3 pages: %u hits at", (unsigned)g_fire_n);
+    for (i = 0; i < g_fire_n; i++) printf(" %u", (unsigned)(g_fire_at[i] / (uint32_t)S));
+    printf(" (16ths)\n");
+    CHECK(g_fire_n == 4u, "a 12-step track hits once per own loop, 4 times over 48 steps");
+    if (g_fire_n == 4u) {
+        static const uint32_t want[4] = {0, 12, 24, 36};
+        for (i = 0; i < 4u; i++) {
+            int32_t got = (int32_t)(g_fire_at[i] / (uint32_t)S), w = (int32_t)want[i];
+            CHECK(got >= w - 1 && got <= w + 1, "a 12-step track's hits land off the 16-step grid");
+        }
+    }
     puts(fails ? "FAILED" : "all warp tests pass");
     return (int)fails;
 }
