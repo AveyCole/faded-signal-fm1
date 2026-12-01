@@ -29,6 +29,7 @@ int main(int argc, char **argv)
     for (i = 0; i < 240u * 240u; i++) lit += fb[i] != C_BG;
     load_preset((uint32_t)find("FM DUSTY EPIANO")); fs_play = 1; draw_home(); dump(dir, "home_fm_long");
     load_preset((uint32_t)find("DX SWISSYNTH")); rec_arm = 1; set.arp = 1; drum_keys = 1; draw_home(); dump(dir, "home_dx");
+    draw_genie_intro(); dump(dir, "genie_intro");
     printf("%s (%u px drawn)\n", lit > 2000u ? "home drawn" : "home: FAILED, nothing drawn", lit);
     return lit > 2000u ? 0 : 1;
 }

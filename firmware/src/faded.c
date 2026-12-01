@@ -1216,35 +1216,55 @@ static void gn_plus(int32_t x, int32_t y, uint32_t r, uint16_t c)
 }
 static void draw_genie_intro(void)
 {
-    static const char *const LAMP[12] = {
-        "..........##..............",
-        ".........####.............",
-        "......##########..........",
-        ".##..############.......##",
-        "#..#############.......##.",
-        "#..##############....###..",
-        ".##..##########.#######...",
-        ".....##################...",
-        "......################....",
-        "........############......",
-        ".......##############.....",
-        ".....##################...",
+    /* (v2.9) the whole screen: the name at the top, a row of steps, and the smoke from the lamp's spout rising into it.
+     * '#' the lamp, '+' its shine, '=' its band */
+    static const char *const LAMP[] = {
+        "...............##.......................",
+        "..............####......................",
+        "...............##.......................",
+        "............########....................",
+        "..........############..................",
+        "........################...............#",
+        "..####.##################.............##",
+        ".##..####++###############...........##.",
+        ".#...###++#################.........###.",
+        ".#...###+###################......####..",
+        ".##..##############################.....",
+        "..################################......",
+        "......###=====================###.......",
+        ".......########################.........",
+        ".........####################...........",
+        "...........################.............",
+        ".............############...............",
+        "..............##########................",
+        "............##############..............",
+        "..........##################............",
     };
+    const uint32_t LX = 54u, LY = 156u, SC = 3u;   /* the lamp: 40 x 20 at 3x, its spout's tip at the right */
     uint32_t x, y, i;
     lcd_fill(0, 0, 240, 240, C_BG);
-    gn_plus(20, 70, 4, C_CREAM); gn_plus(90, 64, 3, C_CREAM); gn_plus(60, 86, 3, C_CREAM); gn_plus(40, 112, 2, C_CREAM);
-    gn_plus(210, 50, 2, C_TEAL);
-    for (y = 0; y < 12u; y++)                    /* the lamp, 4x */
-        for (x = 0; x < 26u; x++)
-            if (LAMP[y][x] == '#') lcd_fill(4u + x * 4u, 128u + y * 4u, 4, 4, C_ACC);
-    cv_begin(124, 70, C_BG);
-    cv_text(2, 0, &FONT_S, "SEQUENCE", C_CREAM);
-    cv_text(0, 22, &FONT_L, "GENIE", C_CREAM);
-    cv_blit(112, 66);
-    for (i = 0; i < 16u; i++) {                  /* the steps: a beat, then three */
-        uint32_t px = 114u + i * 7u;
-        if (i % 4u == 0u) lcd_fill(px, 146, 5, 5, C_TEAL); else gn_plus((int32_t)px + 2, 148, 2, C_FAINT);
+    cv_begin(240, 70, C_BG);                     /* the name */
+    cv_text((240 - text_w(&FONT_S, "SEQUENCE")) / 2, 8, &FONT_S, "SEQUENCE", C_TEAL);
+    cv_text((240 - text_w(&FONT_L, "GENIE")) / 2, 28, &FONT_L, "GENIE", C_CREAM);
+    cv_blit(0, 6);
+    for (i = 0; i < 16u; i++) {                  /* the steps the smoke becomes: a beat, then three */
+        uint32_t px = 34u + i * 11u;
+        if (i % 4u == 0u) lcd_fill(px, 92, 7, 7, C_TEAL); else lcd_fill(px + 2u, 94, 3, 3, C_FAINT);
     }
+    for (i = 0; i < 26u; i++) {                  /* the smoke: from the spout, curling up to the last step */
+        int32_t sx = (int32_t)(LX + 39u * SC) + 2 - (int32_t)i + ((10 * fs_sin(i * 0x0B000000u)) >> 15);
+        int32_t sy = (int32_t)(LY + 5u * SC) - 2 - (int32_t)i * 2 - (int32_t)(i * i) / 13;
+        uint32_t r = i < 8u ? 2u : i < 18u ? 3u : 4u;
+        if (sy < 104) break;
+        lcd_fill((uint32_t)sx, (uint32_t)sy, r, r, i > 16u ? C_TEAL : C_FAINT);
+    }
+    gn_plus(24, 128, 3, C_CREAM); gn_plus(46, 150, 2, C_CREAM); gn_plus(210, 136, 2, C_CREAM);   /* sparkles */
+    gn_plus(28, 210, 2, C_TEAL); gn_plus(214, 196, 3, C_CREAM);
+    for (y = 0; y < sizeof LAMP / sizeof LAMP[0]; y++)
+        for (x = 0; LAMP[y][x]; x++) {
+            char ch = LAMP[y][x];
+            if (ch != '.') lcd_fill(LX + x * SC, LY + y * SC, SC, SC, ch == '+' ? C_CREAM : ch == '=' ? C_TEAL : C_ACC);
+        }
 }
 
 /* ---- the FX page: the 12 drop-in FX on the first 12 white keys (held, or latched with SEL), x / y on KNOB 1 / 2 */
