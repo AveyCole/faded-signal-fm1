@@ -1,5 +1,5 @@
 {
-  "what": "A hazy, tape-worn synth inspired by Boards of Canada: 8 voices, 16 sounds plus 8 user slots, a 6-track groovebox with up to 64 steps and 6 drum kits, a mixer with swing, an arpeggiator and 12 drop-in FX held from the keys. Ported from the New 3DS app.",
+  "what": "A hazy, tape-worn synth inspired by Boards of Canada: 16 voices on two cores, analog, FM and DX engines, 80 sounds plus 8 user slots, a 9-track groovebox (6 drums, 3 synth lanes) with up to 64 steps, per-lane speed and length, 14 drum kits plus your own samples, patterns and songs, an LFO, a sidechain, the Sequence Genie, an arpeggiator and 12 drop-in FX held from the keys. Ported from the New 3DS app.",
   "author": "A.V. (AveyCole)",
   "kinds": ["synth", "groove"],
   "image": "assets/card.png",
