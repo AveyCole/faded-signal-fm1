@@ -1,0 +1,448 @@
+<title>Faded Signal FM-1 Manual</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column in the FM-1 screen's colours; each control section pairs a real screen with its keys */
+:root {
+  --bg: #0a1319;
+  --panel: #111d25;
+  --line: #22343f;
+  --fg: #e9dfc6;
+  --dim: #8fa3a8;
+  --teal: #5cc9b5;
+  --acc: #f08a5d;
+  --display: "VT323", "IBM Plex Mono", ui-monospace, monospace;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--body); }
+.wrap { max-width: 980px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 80px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 400; letter-spacing: .04em; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(48px, 9vw, 88px); line-height: .9; color: var(--fg); }
+h1 span { color: var(--teal); }
+h2 { font-size: 40px; color: var(--acc); line-height: 1; }
+h3 { font-size: 26px; color: var(--teal); line-height: 1.1; }
+p { margin: 0; max-width: 66ch; }
+a { color: var(--teal); }
+.kbd { font-family: var(--mono); font-size: .82em; font-weight: 500; background: var(--panel); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; color: var(--fg); white-space: nowrap; }
+.val { font-family: var(--display); font-size: 1.2em; color: var(--acc); }
+header { display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: center; margin-bottom: 40px; }
+header .lede { color: var(--dim); margin-top: 14px; }
+header .meta { font-family: var(--mono); font-size: 13px; color: var(--dim); margin-top: 14px; letter-spacing: .04em; }
+.screen { width: 240px; max-width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 6px; border: 1px solid var(--line); background: #000; display: block; }
+.screen.big { width: 300px; }
+nav.toc { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 14px 0; border-block: 1px solid var(--line); margin-bottom: 48px; font-family: var(--display); font-size: 21px; }
+nav.toc a { color: var(--dim); text-decoration: none; }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--acc); }
+section { display: grid; gap: 18px; padding-block: 40px; border-top: 1px solid var(--line); }
+section > p, section > ul { color: var(--fg); }
+ul { margin: 0; padding-left: 20px; max-width: 66ch; display: grid; gap: 6px; }
+.pair { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; }
+.pair > div { min-width: 0; display: grid; gap: 12px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 22px; }
+figure { margin: 0; display: grid; gap: 8px; }
+figure .screen { width: 100%; }
+figcaption { font-size: 14px; color: var(--dim); }
+figcaption b { font-family: var(--display); font-weight: 400; font-size: 20px; color: var(--fg); display: block; letter-spacing: .04em; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+.tablebox { overflow-x: auto; }
+th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--display); font-weight: 400; font-size: 19px; color: var(--teal); letter-spacing: .05em; }
+td:first-child { white-space: nowrap; }
+.note { border-left: 3px solid var(--teal); padding: 4px 0 4px 14px; color: var(--dim); font-size: 15px; max-width: 66ch; }
+/* the step diagrams */
+.diag { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px; display: grid; gap: 12px; overflow-x: auto; }
+.diag h4 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 22px; color: var(--fg); letter-spacing: .04em; }
+.row { display: grid; grid-template-columns: 70px repeat(8, 34px); gap: 6px; align-items: center; font-family: var(--mono); font-size: 13px; color: var(--dim); min-width: max-content; }
+.cell { height: 22px; border-radius: 3px; background: var(--line); }
+.cell.on { background: var(--acc); }
+.cell.ghost { background: transparent; border: 1px dashed var(--line); }
+.track { position: relative; height: 54px; min-width: 520px; }
+.track .grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+.track .grid div { border-left: 1px solid var(--line); }
+.track .grid div:first-child { border-left: 2px solid var(--dim); }
+.hit { position: absolute; top: 12px; width: 6px; height: 30px; border-radius: 2px; background: var(--acc); transform: translateX(-3px); }
+.hit.plain { background: var(--dim); opacity: .5; }
+.tl-label { font-family: var(--mono); font-size: 13px; color: var(--dim); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.two > * { min-width: 0; }
+footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim); font-size: 14px; display: grid; gap: 8px; }
+@media (max-width: 720px) {
+  header { grid-template-columns: 1fr; }
+  .pair { grid-template-columns: 1fr; }
+  .two { grid-template-columns: 1fr; }
+  .screen.big { width: 240px; }
+}
+@page { size: Letter; margin: 0; }
+@media print {
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; background: var(--bg); }
+  .wrap { padding: 36px 44px; max-width: none; }
+  nav.toc { display: none; }
+  section { padding-block: 26px; }
+  figure, .diag, .pair, tr, .note, header, h2, h3 { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  #groove, #steps, #genie, #songs { break-before: page; }
+  .shots { grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .screen.big { width: 240px; }
+  a { text-decoration: none; }
+}@media (prefers-reduced-motion: no-preference) { nav.toc a { transition: color .15s; } }
+</style>
+
+<div class="wrap">
+<header>
+  <div>
+    <h1>FADED<br><span>SIGNAL</span></h1>
+    <p class="lede">A hazy, tape-worn synth and groovebox for the M-VAVE FM-1. This manual covers every page and control, with screens drawn by the firmware itself.</p>
+    <p class="meta">FIRMWARE 3.1 · FM-1_962 · 16 VOICES · 2 CORES</p>
+  </div>
+  <img class="screen big" src="file:assets/manual_boot.png" alt="Faded Signal's boot screen: a hexagon and a low sun over hills">
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <a href="#controls">Controls</a><a href="#playing">Playing</a><a href="#home">Home</a><a href="#sound">Sound pages</a><a href="#lfo">LFO</a><a href="#sidechain">Sidechain</a><a href="#engines">Engines</a><a href="#presets">Presets</a><a href="#fx">FX</a><a href="#mixer">Mixer</a><a href="#groove">Groove</a><a href="#recording">Recording</a><a href="#steps">Step settings</a><a href="#patterns">Patterns</a><a href="#kit">User kit</a><a href="#genie">Genie</a><a href="#songs">Songs</a><a href="#midi">MIDI &amp; USB</a><a href="#system">System</a>
+</nav>
+
+<section id="controls">
+  <h2>Controls at a glance</h2>
+  <div class="tablebox"><table>
+    <thead><tr><th>Control</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><span class="kbd">PRESETS</span></td><td>Next or previous sound. On GROOVE: the drum kit, or the sound of the selected HEX, CHD or FM track. On SONGS: picks a song slot.</td></tr>
+      <tr><td><span class="kbd">ALGORITHM</span></td><td>The scale (18 to choose from). On GROOVE and GENIE: the track. On FX: the effect being edited.</td></tr>
+      <tr><td><span class="kbd">SELECT</span></td><td>Walks the sound pages: TONE (home), FILTER, ENVELOPE, TAPE, GLOBAL. On SONGS: picks a song slot. On GENIE: the setting.</td></tr>
+      <tr><td><span class="kbd">KNOB 1–4</span></td><td>The four values on screen.</td></tr>
+      <tr><td><span class="kbd">HOME</span></td><td>The home screen (TONE).</td></tr>
+      <tr><td><span class="kbd">EDIT</span></td><td>Tap: the MIXER (again: back). Hold 0.6 s on the home screen: the keys play the drum kit, or the synth again.</td></tr>
+      <tr><td><span class="kbd">LFO</span></td><td>Tap: the LFO page. Hold 0.6 s: FILTER.</td></tr>
+      <tr><td><span class="kbd">ENV</span></td><td>Tap: ENVELOPE. Hold 0.6 s: SIDECHAIN.</td></tr>
+      <tr><td><span class="kbd">FX</span> <span class="kbd">GLO</span></td><td>FX (again: TAPE). GLOBAL (again: home). On GROOVE, <span class="kbd">GLO</span> opens the Sequence Genie.</td></tr>
+      <tr><td><span class="kbd">SEL</span></td><td>Keys between SCALE and CHROM. On GLOBAL: the OUT, THRU and REC knobs. On SIDECHAIN: ATTACK and HOLD. On GROOVE: the next knob set. On FX: hold or latch. On MIXER: the next four faders. On SONGS: load.</td></tr>
+      <tr><td><span class="kbd">OCT−</span> <span class="kbd">OCT+</span></td><td>The octave. On GROOVE: which page of 16 steps is shown.</td></tr>
+      <tr><td><span class="kbd">SEQ</span></td><td>Opens GROOVE. Press again to go back.</td></tr>
+      <tr><td><span class="kbd">PLAY</span></td><td>Starts and stops the groove from any page.</td></tr>
+      <tr><td><span class="kbd">REC</span></td><td>Records what you play into the groove: a single note goes to HEX (or FM when FM is the selected track), a chord to CHD, a drum hit to its drum track.</td></tr>
+      <tr><td><span class="kbd">ARP</span></td><td>The arpeggiator on and off. On GROOVE: removes a held step's locks; held 0.7 s, clears the whole track.</td></tr>
+      <tr><td><span class="kbd">SAVE</span></td><td>Tap: saves the sound to the next USER slot (on GROOVE: saves the groove now). Hold 0.6 s: opens SONGS.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Everything also saves itself about 2 seconds after a change, once the groove is stopped and the sound is quiet. Writing to flash briefly interrupts audio, so it waits for a quiet moment.</p>
+</section>
+
+<section id="playing">
+  <h2>Playing</h2>
+  <div class="two">
+    <div><h3>SCALE mode</h3><p>The white keys play the degrees of the current scale and key, so every note fits. The black keys play that scale's chords: stacked thirds with a low root.</p></div>
+    <div><h3>CHROM mode</h3><p>A plain chromatic keyboard. Press <span class="kbd">SEL</span> on any sound page to switch between the two.</p></div>
+  </div>
+  <div class="pair">
+    <img class="screen" src="shot:home_chord" alt="The home screen showing the chord name DM">
+    <div>
+      <p><b>Chord names.</b> Hold three or more different notes and the chord's name shows big for a moment: <span class="val">C</span>, <span class="val">DM</span>, <span class="val">G7</span>, <span class="val">FMAJ7</span>, <span class="val">AM9</span>, <span class="val">CSUS4</span> and so on. The lowest note you hold is the root. The screen's font is all capitals, so minor is <span class="val">M</span> and major seventh <span class="val">MAJ7</span>.</p>
+      <p><b>Drum keys.</b> Hold <span class="kbd">EDIT</span> on the home screen and the white keys play the six drums of the current kit (KCK, SNR, MTL, PRC, DR5, DR6, over and over up the keyboard); the black keys still play the synth's chords. <span class="val">DRUMS</span> shows on the bottom line and <span class="kbd">EDIT</span> blinks. Hold it again for the synth.</p>
+      <p>The synth has 16 voices. Notes from a MIDI keyboard or a computer play it chromatically. Set the key on GLOBAL, the scale with <span class="kbd">ALGORITHM</span>, the octave with <span class="kbd">OCT−</span> and <span class="kbd">OCT+</span>.</p>
+    </div>
+  </div>
+</section>
+
+<section id="home">
+  <h2>Home</h2>
+  <div class="pair">
+    <img class="screen" src="shot:home" alt="The home screen: the preset name large, four knob arcs, the key below">
+    <div>
+      <p>The home screen is the TONE page. At the top: the sound's place in the list and its engine, with <span class="val">REC</span> or <span class="val">PLAY</span> on the right while they're on. Then the sound's name, large (long names wrap to two lines), the four TONE knobs as arcs, and the key, scale, octave and tempo along the bottom.</p>
+      <p>The knobs: WAVE (saw to pulse; on FM, RATIO; on DX, PATCH), DETUNE between the two oscillators, SUB (a triangle an octave down) and CHORUS.</p>
+    </div>
+  </div>
+</section>
+
+<section id="sound">
+  <h2>Sound pages</h2>
+  <p><span class="kbd">SELECT</span> walks through the sound pages from home; the dots under the page name show where you are. The line at the bottom is a live scope of the output.</p>
+  <div class="shots">
+    <figure><img class="screen" src="shot:filter" alt="FILTER page"><figcaption><b>FILTER</b>CUTOFF, RESO, ENV (how far the envelope opens the filter) and ENGINE. Hold <span class="kbd">LFO</span> to get here.</figcaption></figure>
+    <figure><img class="screen" src="shot:envelope" alt="ENVELOPE page"><figcaption><b>ENVELOPE</b>ATK, DECAY, SUS and REL for the amp and filter.</figcaption></figure>
+    <figure><img class="screen" src="shot:tape" alt="TAPE page"><figcaption><b>TAPE</b>WOBBLE (wow and flutter), AGE (hiss, crackle, bit crush), SPACE (the tape delay and reverb).</figcaption></figure>
+    <figure><img class="screen" src="shot:global" alt="GLOBAL page"><figcaption><b>GLOBAL</b>KEY, TEMPO (40–200), MIDI in channel (OMNI or 1–16) and CPU, the share of each audio block in use.</figcaption></figure>
+    <figure><img class="screen" src="shot:global2" alt="GLOBAL page, second set"><figcaption><b>GLOBAL · SEL</b>OUT and THRU (see MIDI), and REC: <span class="val">QUANT</span> or <span class="val">FREE</span> (see Recording).</figcaption></figure>
+  </div>
+</section>
+
+<section id="lfo">
+  <h2>LFO</h2>
+  <div class="pair">
+    <img class="screen" src="shot:lfo" alt="LFO page: RATE, DEPTH, DEST, SHAPE">
+    <div>
+      <p>Tap <span class="kbd">LFO</span>. A low-frequency oscillator that moves the sound you play on the keys.</p>
+      <div class="tablebox"><table>
+        <thead><tr><th>Knob</th><th>Does</th></tr></thead>
+        <tbody>
+          <tr><td>RATE</td><td>0.05 to about 20 Hz, shown in Hz.</td></tr>
+          <tr><td>DEPTH</td><td>How far it moves; 0 is off.</td></tr>
+          <tr><td>DEST</td><td><span class="val">CUTOFF</span> (±4 octaves), <span class="val">PITCH</span> (±1 octave at full; vibrato at low depths), <span class="val">LEVEL</span> (tremolo), <span class="val">WAVE</span>, <span class="val">RESO</span> or <span class="val">PAN</span>.</td></tr>
+          <tr><td>SHAPE</td><td><span class="val">SINE</span>, <span class="val">TRI</span>, <span class="val">SAW</span>, <span class="val">SQUARE</span> or <span class="val">S+H</span> (a new random value each cycle).</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">The LFO works on the keys' sound, not on the HEX, CHD and FM tracks' own sounds. Its settings are kept through a power-off.</p>
+    </div>
+  </div>
+</section>
+
+<section id="sidechain">
+  <h2>Sidechain</h2>
+  <div class="shots">
+    <figure><img class="screen" src="shot:sidechain" alt="SIDECHAIN page"><figcaption><b>SIDECHAIN</b>SOURCE, TARGET, AMOUNT, RELEASE.</figcaption></figure>
+    <figure><img class="screen" src="shot:sidechain2" alt="SIDECHAIN page, second set"><figcaption><b>SIDECHAIN · SEL</b>ATTACK and HOLD.</figcaption></figure>
+  </div>
+  <p>Hold <span class="kbd">ENV</span>. Each hit on the SOURCE ducks the TARGET: the classic pumping of a kick against pads.</p>
+  <div class="tablebox"><table>
+    <thead><tr><th>Knob</th><th>Does</th></tr></thead>
+    <tbody>
+      <tr><td>SOURCE</td><td>Any track (KICK, SNARE, METAL, PERC, DR5, DR6, HEX, CHORD, FM) or <span class="val">KEYS</span>, the notes you play.</td></tr>
+      <tr><td>TARGET</td><td><span class="val">SYNTHS</span> (everything the synth plays), <span class="val">KEYS</span>, <span class="val">HEX</span>, <span class="val">CHORD</span>, <span class="val">FM</span>, <span class="val">LANES</span> (the three synth tracks), <span class="val">DRUMS</span> or <span class="val">ALL</span>. The source is never ducked by itself.</td></tr>
+      <tr><td>AMOUNT</td><td>How far it ducks; <span class="val">OFF</span> at 0.</td></tr>
+      <tr><td>RELEASE</td><td>How long it takes to come back: 10 ms to 1 s.</td></tr>
+      <tr><td>ATTACK · HOLD</td><td>How fast it ducks (0–50 ms) and how long it stays down (0–250 ms).</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="engines">
+  <h2>Engines</h2>
+  <p>ENGINE on the FILTER page switches to another engine by loading that engine's first preset, so the name on screen always matches what you hear. Every preset brings its own engine.</p>
+  <div class="tablebox"><table>
+    <thead><tr><th>Engine</th><th>Sound</th><th>WAVE becomes</th><th>ENV becomes</th></tr></thead>
+    <tbody>
+      <tr><td><span class="val">ANALOG</span></td><td>Two detuned saw or pulse oscillators, a triangle sub, a resonant filter.</td><td>WAVE (saw to pulse)</td><td>ENV (filter amount)</td></tr>
+      <tr><td><span class="val">FM</span></td><td>Two-operator FM: a sine carrier and modulator for each oscillator, with a sine sub.</td><td>RATIO (0.5 to 9)</td><td>FM AMT (how bright)</td></tr>
+      <tr><td><span class="val">DX</span></td><td>Six-operator FM on a DX7 core, playing the 32 patches of Legowelt's DX7 cart with their own envelopes.</td><td>PATCH (1–32, its name shown)</td><td>FM AMT</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">DX patches play their full release when you let go: the synth's own envelope and filter step aside. Big DX chords use the most CPU; Faded Signal lets fewer new notes start while it's near the limit, so notes don't cut out.</p>
+</section>
+
+<section id="presets">
+  <h2>Presets</h2>
+  <p>Turn <span class="kbd">PRESETS</span> to step through 80 factory sounds, then your own. The name tells you the engine.</p>
+  <ul>
+    <li><b>28 analog sounds</b>, from FADED PAD and TAPE LEAD to BIT BASS, VHS STRINGS, ACID TAPE, HAZE PAD and SLOW SWEEP.</li>
+    <li><b>20 named FM …</b>: two-operator sounds such as FM BELLS, FM DUSTY EPIANO, FM MARIMBA, FM WOOD and FM STEEL.</li>
+    <li><b>32 named DX …</b>: the six-operator patches.</li>
+    <li><b>USER 1–8</b>: your own. Tap <span class="kbd">SAVE</span> on any sound page to store the current sound. Empty slots are skipped. Name them on the <a href="https://aveycole.github.io/faded-signal-fm1/names.html">names page</a>.</li>
+  </ul>
+  <p class="note">New presets are added at the end of the list, so a saved sound or a track's sound keeps pointing at the same preset after an update.</p>
+</section>
+
+<section id="fx">
+  <h2>FX</h2>
+  <div class="pair">
+    <img class="screen" src="shot:fx" alt="FX page with twelve effects">
+    <div>
+      <p>Press <span class="kbd">FX</span> for 12 drop-in effects, one on each white key: STUTTER, TAPESTOP, REVERSE, LOWPASS, HIGHPASS, RADIO, LO-FI, WARP, VINYL, GATE, DUB and WASH.</p>
+      <p>Hold a white key and the effect plays while held. Press <span class="kbd">SEL</span> to latch them instead: each key turns its effect on and off.</p>
+      <p><span class="kbd">KNOB 1</span> and <span class="kbd">KNOB 2</span> set the selected effect's two values, such as DIV and GATE for STUTTER. <span class="kbd">ALGORITHM</span> picks which effect you are editing.</p>
+    </div>
+  </div>
+</section>
+
+<section id="mixer">
+  <h2>Mixer</h2>
+  <div class="pair">
+    <img class="screen" src="shot:mixer" alt="MIXER page with eleven faders">
+    <div>
+      <p>Tap <span class="kbd">EDIT</span> for eleven faders: the nine groove tracks (KCK, SNR, MTL, PRC, DR5, DR6, HEX, CHD, FM), LIV for what you play on the keys, and SWG for the groove's swing.</p>
+      <p>The knobs move four faders at a time; those four are lit and named. <span class="kbd">SEL</span> moves to the next four. The fader you turn is named with its value at the bottom.</p>
+    </div>
+  </div>
+</section>
+
+<section id="groove">
+  <h2>Groove</h2>
+  <div class="pair">
+    <img class="screen" src="shot:groove" alt="GROOVE page: nine tracks of steps">
+    <div>
+      <p>Press <span class="kbd">SEQ</span>. Nine tracks: six drums (KCK, SNR, MTL, PRC, DR5, DR6) and three synth tracks. HEX plays single notes, CHD plays chords, and FM plays its own FM sound.</p>
+      <ul>
+        <li><span class="kbd">ALGORITHM</span> picks the track; its name lights up.</li>
+        <li>The white keys are the 16 steps of the page shown. Tap to add a step, tap again to remove it.</li>
+        <li>Black keys 1–9 mute and unmute the tracks.</li>
+        <li><span class="kbd">OCT−</span> and <span class="kbd">OCT+</span> show the pattern's pages 1–4. The bar under the grid marks the page shown (bright) and the pattern's length.</li>
+        <li><span class="kbd">PRESETS</span> picks one of 14 drum kits (15 with your own user kit), or the sound of the HEX, CHD or FM track.</li>
+      </ul>
+      <p>DR5 is a clap and DR6 a tom on every built-in kit; on your own kit they play its samples 5 and 6.</p>
+    </div>
+  </div>
+  <h3>Five knob sets</h3>
+  <p>Press <span class="kbd">SEL</span> to move through them. Hold a step while turning a knob to lock that value to the step only (a p-lock). Locked steps show a dot.</p>
+  <div class="shots">
+    <figure><img class="screen" src="shot:gs1" alt="Knob set 1 with a HEX step held"><figcaption><b>1 · SOUND</b>PITCH, DECAY, COLOR, SHAPE. On HEX, CHD and FM, a held step shows NOTE and LENGTH.</figcaption></figure>
+    <figure><img class="screen" src="shot:gs2" alt="Knob set 2"><figcaption><b>2 · LEVEL &amp; PAGES</b>VOL, PAN, PAGES (1–4), TEMPO. Raising PAGES copies the last page into the new, empty one.</figcaption></figure>
+    <figure><img class="screen" src="shot:gs3" alt="Knob set 3 with a step held"><figcaption><b>3 · STEP</b>CHANCE, VELO, NUDGE, RATCH. With no step held, CHANCE sets the whole track's. See below.</figcaption></figure>
+    <figure><img class="screen" src="shot:gs4" alt="Knob set 4: SPEED, LENGTH, MIDI, NOTE"><figcaption><b>4 · SPEED &amp; LENGTH</b>The track's own SPEED (2X, 1X, 1/2, 1/4, 1/8), its own LENGTH, its MIDI out channel, and a drum's NOTE.</figcaption></figure>
+    <figure><img class="screen" src="shot:patterns" alt="Knob set 5"><figcaption><b>5 · PATTERN</b>PATTERN A–D, CHAIN and REPEAT. See Patterns below.</figcaption></figure>
+  </div>
+  <div class="diag">
+    <h4>LENGTH · <span class="val">1</span> … <span class="val">64</span></h4>
+    <p>Each track can loop on its own length, in its own steps: a 3-step kick against a 16-step pattern drifts across the bar and comes round again (polymeter). At the pattern's length the knob shows <span class="val">16 PAT</span> and follows the pattern if you change PAGES. Steps past a track's end show dimmed. LENGTH is saved with each pattern.</p>
+  </div>
+  <p class="note"><span class="kbd">ARP</span> while holding a step removes its locks and step settings. Hold <span class="kbd">ARP</span> for 0.7 s to clear the selected track.</p>
+</section>
+
+<section id="recording">
+  <h2>Recording</h2>
+  <p>Press <span class="kbd">REC</span>, then <span class="kbd">PLAY</span>, and play. Notes struck within 80 ms of each other count as one take. Let go and a single note lands on HEX (or on FM when FM is the selected track), two or more on CHD as the chord you played, on the step you heard, as long as you held them. The track keeps the sound it was recorded with.</p>
+  <p>With drum keys on, each hit lands on its drum's track.</p>
+  <div class="tablebox"><table>
+    <thead><tr><th>GLOBAL · SEL · REC</th><th>What lands on the step</th></tr></thead>
+    <tbody>
+      <tr><td><span class="val">QUANT</span></td><td>The note or hit snaps to the nearest step.</td></tr>
+      <tr><td><span class="val">FREE</span></td><td>It goes on the nearest step too, but how early or late you played is kept as that step's NUDGE, in 24ths of a step (±11). Your timing plays back as you played it.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="steps">
+  <h2>Step settings</h2>
+  <div class="pair"><img class="screen" src="shot:steps" alt="Knob set 3 with no step held: the track's CHANCE"><div><p>On knob set 3, hold a step and turn a knob to set that step.</p><p><b>CHANCE works on the whole track too.</b> With no step held, turn CHANCE to set the track's chance; every step without its own follows it. A step's own CHANCE always wins. The first turn on a held step starts from the track's value.</p><p>VELO, NUDGE and RATCH are per step only; turning them with no step held shows HOLD A STEP.</p></div></div>
+
+  <div class="diag">
+    <h4>CHANCE · <span class="val">100%</span> → <span class="val">99%</span> … <span class="val">1%</span> → <span class="val">1:2</span> … <span class="val">8:8</span></h4>
+    <p>A percentage plays the step that often, at random. A condition <span class="val">A:B</span> plays it on pass A of every B passes through the pattern. Every condition from 1:2 up to 8:8 is there: 35 in all.</p>
+    <div class="row"><span>pass</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+    <div class="row"><span>1:2</span><i class="cell on"></i><i class="cell"></i><i class="cell on"></i><i class="cell"></i><i class="cell on"></i><i class="cell"></i><i class="cell on"></i><i class="cell"></i></div>
+    <div class="row"><span>2:3</span><i class="cell"></i><i class="cell on"></i><i class="cell"></i><i class="cell"></i><i class="cell on"></i><i class="cell"></i><i class="cell"></i><i class="cell on"></i></div>
+    <div class="row"><span>4:4</span><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell on"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell on"></i></div>
+    <div class="row"><span>1:8</span><i class="cell on"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i></div>
+  </div>
+
+  <div class="two">
+    <div class="diag">
+      <h4>NUDGE · <span class="val">−11</span> … <span class="val">+11</span></h4>
+      <p>Moves the step early or late, in 24ths of a step. +6 lands a quarter of a step late; −6 a quarter early, before the beat.</p>
+      <div class="track" aria-label="Four steps, a hit nudged late on step 2 and early on step 4">
+        <div class="grid"><div></div><div></div><div></div><div></div></div>
+        <i class="hit plain" style="left:0%"></i>
+        <i class="hit" style="left:31.25%"></i>
+        <i class="hit" style="left:68.75%"></i>
+      </div>
+      <span class="tl-label">step 2: +6 · step 4: −6</span>
+    </div>
+    <div class="diag">
+      <h4>RATCH · <span class="val">1</span> … <span class="val">4</span></h4>
+      <p>Plays the step 2, 3 or 4 times, evenly across its length. Synth notes are shortened to fit.</p>
+      <div class="track" aria-label="One step with a ratchet of 4">
+        <div class="grid"><div></div><div></div><div></div><div></div></div>
+        <i class="hit" style="left:0%"></i><i class="hit" style="left:6.25%"></i><i class="hit" style="left:12.5%"></i><i class="hit" style="left:18.75%"></i>
+      </div>
+      <span class="tl-label">step 1: ratchet 4</span>
+    </div>
+  </div>
+
+  <div class="diag">
+    <h4>VELO · <span class="val">FULL</span> … <span class="val">1</span></h4>
+    <p>How hard the step hits: the level of the drum or synth note. It follows a square law, so 64 is about a quarter of FULL, a soft ghost note.</p>
+  </div>
+  <p class="note">Step settings are saved with the groove and in songs, copied when PAGES adds a page, and cleared with the step's locks.</p>
+</section>
+
+<section id="patterns">
+  <h2>Patterns</h2>
+  <div class="pair">
+    <img class="screen" src="shot:patterns" alt="Pattern knob set: B queued after A, chain A-B, repeat 3X">
+    <div>
+      <p>Each song has four patterns, <span class="val">A</span> to <span class="val">D</span>. A pattern is a whole groove: steps, notes, chords, p-locks, step settings, track lengths, kit, mixer, swing and the track sounds. The tempo and the sound you play on the keys are shared.</p>
+      <p>The playing pattern's letter is at the top of GROOVE, before the kit's name.</p>
+      <ul>
+        <li><b>PATTERN</b> picks one. While playing, the change waits for the end of the current pattern, so it stays in time; the knob shows it queued, like <span class="val">A&gt;B</span>. Turn back to cancel. While stopped, it switches at once.</li>
+        <li>The first time you open an empty pattern, it starts as a copy of the one you were on.</li>
+        <li><b>CHAIN</b> plays patterns in a row: <span class="val">A-B</span>, <span class="val">A-C</span> or <span class="val">A-D</span>, then round again. OFF loops the current one.</li>
+        <li><b>REPEAT</b> sets how many times each pattern plays before the chain moves on: 1X to 8X.</li>
+      </ul>
+      <p class="note">All four patterns are kept through a power-off and are saved in songs.</p>
+    </div>
+  </div>
+</section>
+
+<section id="kit">
+  <h2>Your own drum kit</h2>
+  <p>Load six of your own sounds as a 15th kit, from a phone or computer, at <a href="https://aveycole.github.io/faded-signal-fm1/kit.html">aveycole.github.io/faded-signal-fm1/kit.html</a>.</p>
+  <ul>
+    <li>Pick a sound for each of KCK, SNR, MTL, PRC, DR5 and DR6. Most audio files work. They are turned into 22 kHz mono, trimmed of silence and brought to full level. All six share about <span class="val">3.7 s</span>; the longest are shortened if needed.</li>
+    <li>Name the kit (up to 12 characters; MY KIT to start), plug the FM-1 in by USB with Faded Signal running, and press send. The FM-1 shows a backup screen while it writes, then restarts.</li>
+    <li>On GROOVE, turn <span class="kbd">PRESETS</span> to the last kit; it shows your kit's name.</li>
+  </ul>
+  <div class="tablebox"><table>
+    <thead><tr><th>Knob</th><th>On a user kit track</th></tr></thead>
+    <tbody>
+      <tr><td>PITCH</td><td>Tunes the sample ±2 octaves. 64 plays it as recorded.</td></tr>
+      <tr><td>DECAY</td><td>127 plays the whole sample; lower fades it out sooner.</td></tr>
+      <tr><td>COLOR</td><td>A low-pass filter, open at 127.</td></tr>
+      <tr><td>SHAPE</td><td>Drive, from clean at 0.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The kit stays through Faded Signal updates and is included in backups. Sending a new kit replaces it; the page can also remove it. A kit using DR5 or DR6 needs Faded Signal 2.9 or newer; one with only the first four still loads on older versions.</p>
+</section>
+
+<section id="genie">
+  <h2>Sequence Genie</h2>
+  <div class="shots">
+    <figure><img class="screen" src="shot:genie_intro" alt="The Genie's intro: a lamp whose smoke becomes a row of steps"><figcaption><b>THE LAMP</b>Shown once as the Genie opens; any control skips it.</figcaption></figure>
+    <figure><img class="screen" src="shot:genie" alt="Sequence Genie settings, SCALE on HOME DORIAN"><figcaption><b>SETTINGS</b>For the selected track.</figcaption></figure>
+  </div>
+  <p>On GROOVE, press <span class="kbd">GLO</span>. The Genie writes a new pattern for the selected track: random or euclidean, in a scale and key, over a note range and density, with optional random velocity, decay and pan, and how much of the old pattern to change.</p>
+  <ul>
+    <li><span class="kbd">SELECT</span> moves between settings; the knobs change them. <span class="kbd">ALGORITHM</span> picks the track.</li>
+    <li><b>SCALE</b> starts on <span class="val">HOME</span>: the key and scale set on the home screen, exactly. Or pick one of the Genie's own: MAJOR, MINOR, DOR, MAJ PENTA, MIN PENTA, the blues and the rest, each in its own KEY.</li>
+    <li><span class="kbd">SAVE</span> generates a new pattern. With QUEUE set, it lands on the next step 1.</li>
+    <li><span class="kbd">OCT−</span> undoes, <span class="kbd">OCT+</span> cancels a queued pattern. <span class="kbd">GLO</span> goes back to GROOVE.</li>
+  </ul>
+</section>
+
+<section id="songs">
+  <h2>Songs</h2>
+  <div class="pair">
+    <img class="screen" src="shot:songs" alt="SONGS menu with eight slots">
+    <div>
+      <p>Hold <span class="kbd">SAVE</span> for about half a second, from any page except the Genie.</p>
+      <ul>
+        <li><span class="kbd">SELECT</span> or <span class="kbd">PRESETS</span> picks SONG 1–8.</li>
+        <li><span class="kbd">SAVE</span> stores everything in it: the sound and engine, key, scale, tempo, and all four patterns with their pages, locks, step settings, track lengths, kits, mixers and track sounds, and the chain. Stop the groove first; the screen says STOP TO SAVE otherwise.</li>
+        <li><span class="kbd">SEL</span> loads it at once, even while playing.</li>
+        <li><span class="kbd">GLO</span> or <span class="kbd">HOME</span> goes back.</li>
+      </ul>
+      <p class="note">Name your songs and USER sounds on the <a href="https://aveycole.github.io/faded-signal-fm1/names.html">names page</a>; the FM-1 shows the names. USER sounds are not stored in songs: a song that uses one plays whatever that slot holds when you load it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="midi">
+  <h2>MIDI &amp; USB</h2>
+  <div class="tablebox"><table>
+    <thead><tr><th>What</th><th>Where to set it</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>MIDI in</td><td>GLOBAL · MIDI</td><td>Notes on USB and the TRS jack, on OMNI (all channels) or 1–16. Also the sustain pedal, pitch bend, the mod wheel and volume (CC 7).</td></tr>
+      <tr><td>Keys out</td><td>GLOBAL · SEL · OUT</td><td>What you play on the FM-1's keys and the arpeggiator go out over USB. AS IN uses the in channel (channel 1 on OMNI); or pick 1–16.</td></tr>
+      <tr><td>Thru</td><td>GLOBAL · SEL · THRU</td><td>ON passes everything from the TRS jack on to USB.</td></tr>
+      <tr><td>Groove out</td><td>GROOVE · knob set 4 · MIDI, NOTE</td><td>Each track can send its notes on its own channel (OFF by default). Drums send their NOTE (GM 36, 38, 42, 39, 37, 45 to start); HEX, CHD and FM send their notes and chords with their real lengths. Step VELO is the velocity (100 when not set); chance, ratchets and nudges apply. Stopping ends every held note.</td></tr>
+      <tr><td>Clock out</td><td>always, while playing</td><td>24 pulses a quarter note over USB, with Start and Stop. Swing moves the steps, not the clock.</td></tr>
+      <tr><td>Audio out</td><td>USB</td><td>The FM-1 is a USB audio interface (44.1 or 48 kHz, stereo): record it straight into a computer or phone. Since 3.1 the stream is complete and in step with the line out; 3.0 and earlier padded it, which sounded gritty and drifted.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">MIDI out is USB only: the FM-1's TRS jack is an input. MIDI settings are kept through a power-off.</p>
+</section>
+
+<section id="system">
+  <h2>System</h2>
+  <ul>
+    <li><b>Two cores, 16 voices.</b> The FM-1's second core renders half the synth voices. GLOBAL's CPU reading ends in <span class="val">2C</span> while it runs. If it ever misbehaves, Faded Signal drops back to one core on its own and shows <span class="val">1C</span>. When the load runs high, fewer new notes start until it eases, rather than notes cutting out.</li>
+    <li><b>Updating.</b> Use the web flasher at <a href="https://aveycole.github.io/faded-signal-fm1/">aveycole.github.io/faded-signal-fm1</a> in Chrome or Edge, or The Firmware Hub. Saves from older versions are converted when they load (2.9 added two drum tracks); once you save on 2.9 or newer, older versions can't read them, so back up first.</li>
+    <li><b>Rescue.</b> Hold <span class="kbd">OCT−</span> while powering on for the USB rescue mode, to reflash after a failed update.</li>
+    <li><b>Backup.</b> The flasher's backup page saves settings, sounds, grooves, songs and your kit to a file on your computer, and puts them back.</li>
+  </ul>
+</section>
+
+<footer>
+  <p>Faded Signal for FM-1 by A.V. (AveyCole), GPL-3.0. Built on Dinghy. DX engine after MSFA (Google, Apache-2.0); second-core code after X0X, Melodee and SLOOP.</p>
+  <p>Screens in this manual are drawn by the firmware's own code (tests/manual_shots.c, tools/manual.py).</p>
+</footer>
+</div>

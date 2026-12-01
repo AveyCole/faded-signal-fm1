@@ -6,12 +6,22 @@ A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
 [Faded Signal](https://github.com/AveyCole/faded-signal) (New 3DS) built on
 [Dinghy](https://github.com/zvenson/dinghy). Integer DSP throughout (the FM-1 has no FPU).
 
-- **Synth:** 8 voices, two engines (ANALOG saw/pulse, or FM: two sine pairs, WAVE = ratio, ENV = FM amount; ENGINE on the FILTER page), 34 factory sounds (12 after Legowelt's "magic DX7" cart) plus 8 user slots, scale-locked keys, arpeggiator, tape age / wow / noise.
-- **Groovebox:** 7 tracks (KICK, SNARE, METAL, PERC, HEX, CHORD, FM), up to 64 steps (4 pages of 16), 14 drum kits,
-  global swing, p-locks on every step, and the Sequence Genie. HEX and CHORD each keep the sound they were recorded with.
-- **Mixer:** per-track volumes, live-keys level and swing on the EDIT page.
+- **Synth:** 16 voices on both cores, three engines (ANALOG saw/pulse, FM two-operator, DX six-operator on an MSFA
+  DX7 core playing Legowelt's "magic DX7" cart), 80 factory sounds plus 8 nameable user slots, scale-locked keys whose
+  black keys play chords (named on screen as you play them), arpeggiator, tape age / wow / noise.
+- **Modulation:** an LFO (rate, depth, shape; cutoff, pitch, level, wave, reso or pan) and a sidechain (any track or
+  the keys ducks the synths, one synth track, the drums or everything, with attack, hold and release).
+- **Groovebox:** 9 tracks (KICK, SNARE, METAL, PERC, DR5 clap, DR6 tom, HEX, CHORD, FM), up to 64 steps, each track
+  with its own speed and length, p-locks, chance (and A:B conditions), velocity, nudge and ratchets on every step,
+  patterns A–D with chain and repeat, 8 songs, 14 drum kits plus a six-sample kit of your own, and the Sequence Genie.
+  Record live, quantized or with your timing kept; the keys can play the drum kit.
+- **Mixer:** eleven faders: the nine tracks, the live keys, swing.
 - **Drop-in FX:** STUTTER, TAPESTOP, REVERSE, LOWPASS, HIGHPASS, RADIO, LO-FI, WARP, VINYL, GATE, DUB, WASH,
   held or latched from the keys.
+- **MIDI & USB:** MIDI in (USB and TRS), keys and per-track groove notes out, clock out, THRU; USB audio out at
+  44.1 or 48 kHz.
+- **On the web:** a [flasher](https://aveycole.github.io/faded-signal-fm1/), a [user kit page](https://aveycole.github.io/faded-signal-fm1/kit.html),
+  a [names page](https://aveycole.github.io/faded-signal-fm1/names.html) for songs and sounds, and backups.
 
 ## Install
 
@@ -31,20 +41,25 @@ switch to another firmware. Installing firmware is at your own risk.
 
 ## Controls
 
+The full guide, every page and control with screens drawn by the firmware, is the **[manual](https://aveycole.github.io/faded-signal-fm1/manual.html)** ([PDF](docs/faded-signal-manual.pdf)). In short:
+
 | Control | Does |
 | --- | --- |
-| PLAY / REC | start / stop the groove; record live steps |
-| SEQ | groove page: KNOBs edit the selected track, SEL for VOL / PAN / PAGES / TEMPO, SEL again for the lane's SPEED (2X, 1X, 1/2, 1/4, 1/8), OCT-/+ flip pages, PRESETS changes the kit (HEX / CHORD selected: that track's own sound) |
-| EDIT | mixer: KICK SNARE METAL PERC, SEL for HEX CHORD FM LIVE, SEL again for SWING; the knob you turn is named at the bottom |
+| HOME / SELECT | the home screen (the sound, large, its knobs as arcs); SELECT walks the sound pages |
+| PLAY / REC | start / stop the groove; record what you play (GLOBAL, SEL: REC QUANT or FREE) |
+| SEQ | groove page: KNOBs edit the selected track; SEL for VOL / PAN / PAGES / TEMPO, the step settings (CHANCE VELO NUDGE RATCH), SPEED / LENGTH / MIDI / NOTE, and PATTERN / CHAIN / REPEAT; OCT-/+ flip pages; black keys mute; PRESETS changes the kit (HEX / CHORD / FM selected: that track's own sound) |
+| EDIT | tap: the mixer (eleven faders, four on the knobs, SEL for the next four). Hold on the home screen: the keys play the drum kit |
+| LFO / ENV | tap: the LFO page / ENVELOPE. Hold: FILTER / the SIDECHAIN |
 | FX | FX page (white keys hold FX, SEL hold/latch, KNOB 1/2 = X/Y); press again for TAPE |
 | ARP | arpeggiator on/off (on the groove page: hold 0.7 s to clear the track; holding a step: unlock it) |
-| Hold a step + turn a knob | p-lock that step: PITCH, DECAY, COLOR, SHAPE (SEL: VOL, PAN). Locked steps show a dot; tap an on step to remove it |
-| GLO (on the groove page) | Sequence Genie (the 3DS version's): SELECT picks a row, any knob sets it, ALGORITHM the track, SAVE generates, OCT- undoes, OCT+ cancels a queued one, GLO back |
-| SAVE | save the sound to a user slot (on the groove page: save the groove) |
+| Hold a step + turn a knob | p-lock that step. Locked steps show a dot; tap an on step to remove it |
+| GLO (on the groove page) | Sequence Genie: SELECT picks a row, any knob sets it, ALGORITHM the track, SAVE generates, OCT- undoes, OCT+ cancels a queued one, GLO back. Its SCALE starts on HOME (the home key and scale) |
+| SAVE | tap: save the sound to a user slot (on the groove page: save the groove). Hold: SONGS |
 
 ## Build
 
-**Manual:** [aveycole.github.io/faded-signal-fm1/manual.html](https://aveycole.github.io/faded-signal-fm1/manual.html) ([PDF](docs/faded-signal-manual.pdf)).
+The manual is built from `docs/manual.src.html` by `python tools/manual.py`, which draws its screens with the
+firmware's own code (`tests/manual_shots.c`) and prints the PDF with Edge or Chrome.
 
 See [docs/DINGHY.md](docs/DINGHY.md) for the toolchain; `python tools/build.py` makes `build/faded-signal.fwsc`.
 
