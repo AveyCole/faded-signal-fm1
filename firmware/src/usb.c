@@ -72,16 +72,20 @@ static struct {
  * band: ~5.8 ms). Measured under load (65 % CPU): a 64..112 band started renders at
  * 48..119 with no glitch; one render was once seen 29 frames under the floor: a packet (46) must
  * still be in hand then. */
-#define UA_N 512u                /* ring, frames (16-bit L | R << 16); a power of two */
-#define UA_PRIME 104u            /* silence ahead of the first rendered frame */
-#define UA_LO 80u                /* a render may start late: keep a packet and more in hand */
-#define UA_HI 128u
+/* (Faded Signal 3.1) 256-frame halves whose render takes most of their 5.8 ms: the host takes ~250 frames
+ * before a render's frames land (the tap is at its end), so the fill at a render's start must hold that.
+ * The 80..128 band of lighter firmware ran the ring dry in nearly every render here: the packets were
+ * padded with the last frame ~2 % of the time (heard as grit, a waver, a lag that grew). Now ~300 */
+#define UA_N 1024u               /* ring, frames (16-bit L | R << 16); a power of two */
+#define UA_PRIME 310u            /* silence ahead of the first rendered frame */
+#define UA_LO 280u               /* a whole render's consumption, and a packet, in hand */
+#define UA_HI 340u
 #define UAC_RATE 44100u
 #if FELUCCA_UAC_48K
 /* 48 kHz: the same times in 48 kHz frames (x 160 / 147); a render of HALF_FRAMES gives 139..140 frames */
-#define UA_PRIME48 113u
-#define UA_LO48 87u
-#define UA_HI48 139u
+#define UA_PRIME48 337u
+#define UA_LO48 305u
+#define UA_HI48 370u
 #define UA_REND48 ((HALF_FRAMES * 160u + 146u) / 147u)
 #define UA_MAXF 49u              /* frames in the largest packet: 48 + 1 */
 _Static_assert(UA_HI48 + UA_REND48 + UA_MAXF < UA_N, "the ring holds the band, a render and a packet (48 kHz)");
