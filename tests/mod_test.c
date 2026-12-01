@@ -76,6 +76,18 @@ int main(void)
         }
         for (t = 0; t < 27u; t++) key_n[t] = 0;
     }
+    {   /* the Genie's HOME scale: D minor pentatonic on the home page -> only D F G A C */
+        gn_config_t c; uint8_t out[64]; uint32_t sc, bad = 0, n = 0;
+        for (sc = 0; sc < NSCALE; sc++) if (!strcmp(SCALE[sc].name, "MIN PENT")) break;
+        set.scale = (uint8_t)sc; set.root = 2; set_apply();
+        memset(&c, 0, sizeof c); c.length = 64; c.density = 100; c.note_min = 36; c.note_max = 84; c.scale = GN_HOME; c.root = 0; c.seed = 12345;
+        if (gn_notes(&c, out) < 0) bad++;
+        for (s = 0; s < 64u; s++) if (out[s] != 255u) { uint32_t pc = out[s] % 12u; n++; if (pc != 2u && pc != 5u && pc != 7u && pc != 9u && pc != 0u) bad++; }
+        CHECK(sc < NSCALE && n > 50u && !bad, "Genie HOME: the home key's minor pentatonic");
+        c.scale = 4; c.root = 2; c.seed = 7; gn_notes(&c, out);   /* MAJ PENTA in D: D E F# A B */
+        for (s = 0, bad = 0; s < 64u; s++) if (out[s] != 255u) { uint32_t pc = out[s] % 12u; if (pc != 2u && pc != 4u && pc != 6u && pc != 9u && pc != 11u) bad++; }
+        CHECK(!bad && !strcmp(GN_SCALE_NAME[4], "MAJ PENTA") && !strcmp(GN_SCALE_NAME[11], "MIN PENTA"), "Genie MAJ PENTA");
+    }
     {   /* blob 3: v2.9's size, and v2.8's (no FMOD: the defaults) */
         uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod];
         CHECK(sizeof fs_mod == 16u, "FMOD: 16 bytes");

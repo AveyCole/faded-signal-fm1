@@ -6,7 +6,9 @@
  * the pattern's (the 3DS app has one page, so both are step 1 there). */
 #pragma once
 
-#define GENIE_SCALE_COUNT 19u
+#define GENIE_SCALE_COUNT 20u
+#define GN_HOME 19u                              /* (v2.9) the home page's key and scale, as they are */
+static uint32_t gn_home_mask = 0xfffu, gn_home_root;   /* (faded.c keeps them: set_apply) */
 #define GENIE_ROWS 23u
 
 /* Scale masks: first 19 whole-semitone Braids scales in the Supermodel order.
@@ -20,11 +22,11 @@
    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. */
 static const uint32_t GN_SCALE_MASK[GENIE_SCALE_COUNT] = {
     0xfff, 0xab5, 0x5ad, 0x6ad, 0x295, 0x5ab, 0xad5, 0x6b5, 0x56b, 0x699,
-    0x4e9, 0x4a9, 0x5bb, 0x1a3, 0x18b, 0x9cd, 0x9b3, 0x5b3, 0x555,
+    0x4e9, 0x4a9, 0x5bb, 0x1a3, 0x18b, 0x9cd, 0x9b3, 0x5b3, 0x555, 0,
 };
 static const char *const GN_SCALE_NAME[GENIE_SCALE_COUNT] = {
-    "CHROM", "MAJ", "MIN", "DOR", "PENTA", "PHRYG", "LYD", "MIXO", "LOCR", "BLUES MAJ",
-    "BLUES MIN", "PENTA MIN", "FOLK", "JAPAN", "GAMELAN", "GYPSY", "ARABIAN", "FLAMENCO", "WHOLE",
+    "CHROM", "MAJOR", "MINOR", "DOR", "MAJ PENTA", "PHRYG", "LYD", "MIXO", "LOCR", "BLUES MAJ",
+    "BLUES MIN", "MIN PENTA", "FOLK", "JAPAN", "GAMELAN", "GYPSY", "ARABIAN", "FLAMENCO", "WHOLE", "HOME",
 };
 enum { GR_NONE, GR_GENERATED, GR_UNDONE, GR_NO_UNDO, GR_BUSY, GR_QUEUED,
        GR_QUEUE_CANCELLED, GR_START_PLAYBACK, GR_CANCELLING, GR_NOTHING_QUEUED };
@@ -116,9 +118,12 @@ static int32_t gn_notes(gn_config_t *c, uint8_t *out)   /* a MIDI note, or 255 =
     if (c->length < 1u || c->length > 64u || c->density > 100u || c->note_min > 127u || c->note_max > 127u ||
         c->note_min > c->note_max || c->scale >= GENIE_SCALE_COUNT || c->root > 11u)
         return -1;
-    mask = GN_SCALE_MASK[c->scale];
-    for (note = c->note_min; note <= c->note_max; note++)
-        if (mask & (1u << ((note + 12u - c->root) % 12u))) choices[count++] = (uint8_t)note;
+    {
+        uint32_t root = c->scale == GN_HOME ? gn_home_root % 12u : c->root;   /* (HOME: the home key's too) */
+        mask = c->scale == GN_HOME ? gn_home_mask : GN_SCALE_MASK[c->scale];
+        for (note = c->note_min; note <= c->note_max; note++)
+            if (mask & (1u << ((note + 12u - root) % 12u))) choices[count++] = (uint8_t)note;
+    }
     if (!count) return -1;
     seed = c->seed ? c->seed : 0x6d2b79f5u;
     for (i = 0; i < c->length; i++) {
@@ -217,7 +222,7 @@ static void gn_turn(uint32_t row, int32_t delta)  /* a row's value (the 3DS app'
     int32_t min = 0, max = 127, v;
     switch (row) {
     case 1:  field = &gn.timing; max = 2; break;
-    case 2:  field = &gn.config.scale; max = 18; break;
+    case 2:  field = &gn.config.scale; max = GENIE_SCALE_COUNT - 1; break;
     case 3:  field = &gn.config.root; max = 11; break;
     case 4:  field = &gn.config.note_min; max = (int32_t)gn.config.note_max; break;
     case 5:  field = &gn.config.note_max; min = (int32_t)gn.config.note_min; break;

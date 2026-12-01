@@ -681,6 +681,8 @@ static void set_apply(void)                      /* the settings into the sound 
     fs_dia_root = set.root;                      /* CHORD's IN KEY: the key and the scale */
     for (k = 0; k < SCALE[set.scale].n; k++) fs_dia_iv[k] = SCALE[set.scale].iv[k];
     fs_dia_n = SCALE[set.scale].n;
+    gn_home_root = set.root; gn_home_mask = 0;   /* (v2.9) the Genie's HOME scale: this one */
+    for (k = 0; k < SCALE[set.scale].n; k++) gn_home_mask |= 1u << SCALE[set.scale].iv[k];
     mod_apply();
 }
 
@@ -1236,8 +1238,8 @@ static void gn_value(uint32_t row, char *s)
     switch (row) {
     case 0:  if (gn_queue_track >= 0) put(s, "QUEUED"); break;
     case 1:  put(s, TIMING[gn.timing]); break;
-    case 2:  put(s, GN_SCALE_NAME[gn.config.scale]); break;
-    case 3:  put(s, NOTE_NAME[gn.config.root]); break;
+    case 2:  if (gn.config.scale == GN_HOME) put(put(s, "HOME "), SCALE[set.scale].name); else put(s, GN_SCALE_NAME[gn.config.scale]); break;
+    case 3:  if (gn.config.scale == GN_HOME) put(put(s, NOTE_NAME[set.root]), " (HOME)"); else put(s, NOTE_NAME[gn.config.root]); break;
     case 4:  note_name(s, gn.config.note_min); break;
     case 5:  note_name(s, gn.config.note_max); break;
     case 6:  put(put_u(s, gn.config.density), "%"); break;
@@ -1687,7 +1689,7 @@ static void app_main(void)
     set_load();
     set_apply();
     splash();
-    gn_init(); gn.config.root = set.root; gn.config.scale = 3;   /* (the Genie: DORIAN in the key)
+    gn_init(); gn.config.root = set.root; gn.config.scale = GN_HOME;  /* (the Genie: DORIAN in the key)
                                                   */
     draw_head();
 
