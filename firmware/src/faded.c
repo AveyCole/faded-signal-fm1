@@ -114,40 +114,9 @@ static const preset_t PRESET[] = {
     {"FM DREAM PAD",  {37, 70, 105, 10, 50, 90, 100, 70, 50, 110, 20, 110, 120, 90}, 78, 1},
     {"FM METAL PLUCK",   {123, 25, 120, 5, 95, 0, 40, 30, 50, 60, 0, 50, 0, 30}, 92, 1},
     {"FM HARP",       {37, 35, 115, 0, 55, 0, 80, 40, 30, 80, 0, 70, 0, 70}, 84, 1},
-    /* the DX engine (six operators, MSFA's DX7 core): Legowelt's magic DX7 cart as it is (fs_dx7.h), WAVE the patch; dry */
-    /*                    patch det cut reso amt att rel wob age spc sub chor sus dec */
-    {"DX TOOROPULSE", {2, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX OVERCAST P", {6, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX DELICHO", {10, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX INNSMOUTH", {14, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX PWMFUZZY", {18, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SHARPIEBLO", {22, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX ROBOTICSEQ", {26, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SPLITSTRAN", {30, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX HAGEDISK", {34, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX HEIMWAVE", {38, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX RAINYHILLS", {42, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SYNTHOTAPE", {46, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX WAVESPLY", {50, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX POLDERMOOD", {54, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX FELINESAW", {58, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX EINSTOFPIA", {62, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX AGUIRIO", {66, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX LOWCARPOPA", {70, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX FERNLAND", {74, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX PINKCOOKIE", {78, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX OBIESPLASH", {82, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SIDPWM", {86, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX GARUDAYDRE", {90, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX VILLAGEORG", {94, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SPACEPROPH", {98, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX LITEHOUZE", {102, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX NOSTROSPLI", {106, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX VELOBLEEPB", {110, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX DIMPACIFIC", {114, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SEQUENCEME", {118, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX VECTORFRON", {122, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
-    {"DX SWISSYNTH", {126, 0, 127, 0, 127, 0, 80, 0, 0, 20, 0, 0, 127, 64}, 84, 2},
+    /* (3.4.6) the DX presets are gone: the six-operator DX engine pushed the CPU over 90% with
+     * only a few tracks, so the 32 Legowelt DX7 patches (indices 32..63) were removed. Old songs
+     * that used one remap to preset 0; later presets shift down by 32 (see dx_index). */
     /* (v2.9) more of the base sounds: added at the end only, so saved places keep their sounds */
     /*                 wave det cut reso env att rel wob age spc sub chor sus dec */
     {"VHS STRINGS",   {15, 85, 52, 12, 22, 95, 95, 85, 75, 85, 15, 120, 115, 80}, 82},
@@ -167,6 +136,32 @@ static const preset_t PRESET[] = {
     {"FM PERC CLAV",  {101, 15, 110, 15, 75, 0, 25, 25, 30, 30, 0, 30, 30, 20}, 96, 1},
     {"FM SOFT PAD",   {11, 60, 80, 5, 30, 90, 100, 70, 50, 100, 20, 120, 115, 90}, 76, 1},
     {"FM STEEL",      {54, 35, 120, 5, 65, 0, 80, 40, 30, 70, 0, 60, 0, 60}, 84, 1},
+    /* (3.4.7) more of the FM engine's own: twelve new two-operator sounds */
+    {"FM VIBES",      {43, 20, 110, 10, 60, 0, 70, 30, 40, 0, 0, 80, 20, 70}, 88, 1},
+    {"FM GLOCK",      {96, 10, 115, 0, 65, 0, 40, 20, 20, 0, 0, 60, 0, 45}, 96, 1},
+    {"FM REED",       {16, 25, 90, 15, 50, 10, 40, 40, 30, 0, 0, 70, 60, 55}, 84, 1},
+    {"FM PLUCK BASS", {22, 15, 75, 25, 72, 0, 30, 10, 30, 0, 60, 30, 40, 30}, 94, 1},
+    {"FM CHIME",      {86, 5, 110, 0, 62, 0, 110, 10, 25, 0, 0, 90, 0, 100}, 80, 1},
+    {"FM HORN",       {32, 30, 100, 20, 65, 15, 60, 50, 35, 0, 0, 60, 70, 50}, 90, 1},
+    {"FM NYLON",      {54, 20, 95, 10, 55, 0, 45, 25, 45, 0, 0, 50, 30, 40}, 92, 1},
+    {"FM VOX",        {27, 35, 85, 10, 45, 40, 35, 60, 50, 0, 0, 100, 60, 70}, 76, 1},
+    {"FM THUMP",      {11, 10, 60, 35, 75, 0, 20, 0, 20, 0, 90, 20, 30, 25}, 96, 1},
+    {"FM SPARKLE",    {75, 15, 120, 5, 70, 0, 55, 35, 30, 0, 0, 70, 10, 55}, 92, 1},
+    {"FM DRONE",      {16, 40, 70, 20, 40, 60, 30, 70, 60, 0, 0, 110, 60, 90}, 72, 1},
+    {"FM TICK",       {64, 5, 115, 10, 68, 0, 15, 0, 15, 0, 0, 40, 0, 15}, 100, 1},
+    /* (3.4.9) the CHIP engine (8-bit GBA squares, WAVE the duty cycle): twelve sounds, all dry (SPACE 0) */
+    {"CHIP LEAD",     {80, 15, 110, 10, 40, 0, 45, 20, 30, 0, 0, 50, 60, 45}, 96, 4},
+    {"CHIP BASS",     {48, 10, 70, 15, 30, 0, 30, 0, 20, 0, 90, 20, 50, 30}, 92, 4},
+    {"CHIP PLUCK",    {80, 5, 115, 5, 50, 0, 20, 10, 15, 0, 0, 40, 0, 20}, 100, 4},
+    {"CHIP SQUARE PAD", {80, 30, 85, 12, 35, 40, 45, 50, 40, 0, 0, 90, 50, 70}, 84, 4},
+    {"CHIP THIN",     {16, 20, 120, 5, 45, 0, 50, 30, 25, 0, 0, 60, 40, 50}, 94, 4},
+    {"CHIP HOLLOW",   {48, 25, 95, 15, 40, 10, 55, 40, 35, 0, 0, 70, 60, 60}, 88, 4},
+    {"CHIP STAB",     {80, 10, 120, 0, 55, 0, 25, 15, 20, 0, 0, 50, 0, 25}, 104, 4},
+    {"CHIP BLIP",     {112, 5, 110, 10, 60, 0, 6, 0, 10, 0, 0, 30, 0, 3}, 108, 4},
+    {"CHIP WARM",     {112, 20, 90, 10, 35, 15, 50, 45, 35, 0, 0, 80, 70, 55}, 86, 4},
+    {"CHIP BUZZ",     {48, 15, 100, 35, 50, 0, 40, 25, 30, 0, 0, 60, 30, 40}, 96, 4},
+    {"CHIP SOFT",     {80, 25, 65, 12, 30, 30, 60, 55, 45, 0, 0, 90, 70, 65}, 80, 4},
+    {"CHIP 8BIT BASS", {32, 10, 60, 15, 25, 0, 25, 0, 15, 0, 100, 15, 40, 25}, 94, 4},
 };
 #define NPRESET (sizeof PRESET / sizeof PRESET[0])
 typedef struct { const char *name; uint8_t iv[7], n; } scale_t;
@@ -349,6 +344,19 @@ static const char *const FM_GONE[N_GONE] = {
 #define V27_NPRESET 95u
 #define V27_GONE_AT 22u
 #define V28_NPRESET 64u
+/* (3.4.6) the DX presets are gone too: the six-operator DX engine pushed the CPU over 90% with only
+ * a few tracks, so the 32 Legowelt DX7 patches (indices 32..63 of 90) were removed. A saved one
+ * remaps to preset 0; later presets shift down by 32. */
+#define N_DX_GONE 32u
+#define DX_GONE_AT 32u
+#define PRE_DX_NPRESET 80u
+static const char *const DX_GONE[N_DX_GONE] = {
+    "DX TOOROPULSE", "DX OVERCAST P", "DX DELICHO", "DX INNSMOUTH", "DX PWMFUZZY", "DX SHARPIEBLO",
+    "DX ROBOTICSEQ", "DX SPLITSTRAN", "DX HAGEDISK", "DX HEIMWAVE", "DX RAINYHILLS", "DX SYNTHOTAPE",
+    "DX WAVESPLY", "DX POLDERMOOD", "DX FELINESAW", "DX EINSTOFPIA", "DX AGUIRIO", "DX LOWCARPOPA",
+    "DX FERNLAND", "DX PINKCOOKIE", "DX OBIESPLASH", "DX SIDPWM", "DX GARUDAYDRE", "DX VILLAGEORG",
+    "DX SPACEPROPH", "DX LITEHOUZE", "DX NOSTROSPLI", "DX VELOBLEEPB", "DX DIMPACIFIC", "DX SEQUENCEME",
+    "DX VECTORFRON", "DX SWISSYNTH"};
 static int six_key(const char *s, char *k)       /* after "FM " / "DX ": the first six letters, spaces aside */
 {
     int n = 0;
@@ -372,28 +380,40 @@ static uint32_t v27_index(uint32_t i)            /* v2.7's factory index -> this
     if (i < V27_GONE_AT + N_GONE) { int t = dx_twin(FM_GONE[i - V27_GONE_AT]); return t < 0 ? 0u : (uint32_t)t; }
     return i - N_GONE;
 }
+static uint32_t dx_index(uint32_t i)            /* (3.4.6) a pre-DX-removal index -> this list's (a DX one: 0) */
+{
+    if (i < DX_GONE_AT) return i;
+    if (i < DX_GONE_AT + N_DX_GONE) return 0u;
+    return i - N_DX_GONE;
+}
 static void lane_remap(uint8_t *q, uint32_t on)  /* a synth lane's preset + 1, saved with a list of on presets */
 {
     if (*q > on && *q <= on + NUSER) *q = (uint8_t)(*q - on + NPRESET);   /* a user slot */
-    else if (*q && on == V27_NPRESET) *q = (uint8_t)(v27_index(*q - 1u) + 1u);
+    else if (*q && on == V27_NPRESET) *q = (uint8_t)(dx_index(v27_index(*q - 1u)) + 1u);   /* v2.7 -> pre-DX -> now */
+    else if (*q && on > NPRESET) *q = (uint8_t)(dx_index(*q - 1u) + 1u);   /* (3.4.6) pre-DX-removal -> now */
     else if (*q && on >= V28_NPRESET && on < NPRESET) {}   /* (from v2.8 on, presets are only added at the end) */
     else if (*q) *q = 0;                         /* (the lane keeps its sound: only the name it shows) */
 }
 static void pat_remap(uint32_t on);
 static void preset_refind(void)
 {
-    uint32_t h = eng.pad[0] | (uint32_t)eng.pad[1] << 8, on = eng.pad[2], i, l;
+    uint32_t h = eng.pad[0] | (uint32_t)eng.pad[1] << 8, on = eng.pad[2], i, l, was_user = 0;
     if (on && on != NPRESET) {                   /* the list's length changed: the user's slots moved with it */
-        if (set.preset >= on && set.preset < on + NUSER) set.preset = (uint8_t)(set.preset - on + NPRESET);
+        if (set.preset >= on && set.preset < on + NUSER) { set.preset = (uint8_t)(set.preset - on + NPRESET); was_user = 1; }
         for (l = 0; l < G_NSYN; l++) {
             lane_remap(&fs_g.preset[l], on);
         }
         pat_remap(on);                           /* (the other patterns' lanes too) */
     }
-    if (is_user(set.preset) || (h && name_hash(PRESET[set.preset].name) == h)) return;
+    /* (3.4.6) a user preset is only a user preset if the song is current, or it was one when saved:
+     * the list shrank when the DX went, so an old factory index can now land in the user range */
+    if ((was_user || !on || on == NPRESET) && is_user(set.preset)) return;
+    if (h && set.preset < NPRESET && name_hash(PRESET[set.preset].name) == h) return;
     if (h) for (i = 0; i < NPRESET; i++) if (name_hash(PRESET[i].name) == h) { set.preset = (uint8_t)i; return; }
-    if (h) for (i = 0; i < N_GONE; i++)             /* a gone FM one: its DX twin, the sound kept as it was */
-        if (name_hash(FM_GONE[i]) == h) { int t = dx_twin(FM_GONE[i]); if (t >= 0) { set.preset = (uint8_t)t; load_preset(set.preset); return; } }
+    if (h) for (i = 0; i < N_GONE; i++)             /* a gone FM one: its DX twin, or 0 now the DX is gone */
+        if (name_hash(FM_GONE[i]) == h) { int t = dx_twin(FM_GONE[i]); set.preset = (uint8_t)(t >= 0 ? t : 0); load_preset(set.preset); return; }
+    if (h) for (i = 0; i < N_DX_GONE; i++)          /* (3.4.6) a gone DX one: no twin left, the first preset */
+        if (name_hash(DX_GONE[i]) == h) { set.preset = 0; load_preset(0); return; }
     load_preset(set.preset);
 }
 static void set_check(void)
@@ -1019,7 +1039,7 @@ static void draw_page(uint32_t pg)
                 put(put_u(s, ms), "MS");
             }
         } else if (PAGE_P[pg][c] == -2) {        /* the engine */
-            static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX"};
+            static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX", "FM3", "CHIP"};
             name = "ENGINE";
             put(s, EN[eng.live % FS_NENG]);
             v = eng.live * 127u / (FS_NENG - 1u);
@@ -1068,7 +1088,7 @@ static void home_arc(int32_t cx, int32_t cy, int32_t r, uint32_t v)   /* 270 deg
 }
 static void draw_home(void)
 {
-    static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX"};
+    static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX", "FM3", "CHIP"};
     char s[48], nm[40], *p;
     const char *n = nm;
     uint32_t c, v;
@@ -2334,6 +2354,7 @@ static void app_main(void)
                 g_dirty = 1;
             } else if (PAGE_P[page][k] == -2) { /* ENGINE: (v2.9) that engine's first preset, so the name and the sound agree */
                 uint32_t ne = (uint32_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1), i;
+                while (ne == 2u || ne == 3u) ne = (uint32_t)clampi((int32_t)ne + (e > 0 ? 1 : -1), 0, FS_NENG - 1);   /* (3.5.1) DX and FM3 are gone: skip them */
                 if (ne != eng.live)
                     for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == ne) { load_preset(i); say(PRESET[i].name, ""); break; }
             } else if (PAGE_P[page][k] == P_WAVE && eng.live == 2u) {   /* DX: the next patch (its name for a moment) */

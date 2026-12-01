@@ -33,8 +33,10 @@ enum { P_WAVE, P_DETUNE, P_CUTOFF, P_RESO, P_ENVAMT, P_ATTACK, P_RELEASE, P_WOBB
        P_SUB, P_CHORUS, P_SUS, P_DECAY, P_NPARAM };
 static volatile uint8_t fs_p[P_NPARAM];
 /* the oscillators' engine: 0 ANALOG (saw / pulse, triangle sub), 1 FM (a sine carrier and a sine modulator for each of
- * the two, WAVE the modulator's ratio, ENV the index's depth, the index following the envelope; a sine sub) */
-#define FS_NENG 3u                               /* 2: DX, six operators (fs_dx.h) */
+ * the two, WAVE the modulator's ratio, ENV the index's depth, the index following the envelope; a sine sub),
+ * 2 DX (six operators, MSFA's DX7 core — retired, the presets are gone and the knob skips it),
+ * 3 (retired FM3 — removed, the knob skips it), 4 CHIP (8-bit GBA: one square, WAVE the duty cycle — 12.5 / 25 / 50 / 75% — a square sub) */
+#define FS_NENG 5u                               /* 2: DX, six operators (fs_dx.h); 3: retired FM3; 4: CHIP */
 static volatile uint8_t fs_eng;                 /* the keys' sound's */
 static const int32_t FS_FM_RATIO[12] = {        /* Q16: 0.5 1 1.5 2 2.5 3 3.5 4 5 6 7 9 */
     32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144, 327680, 393216, 458752, 589824};
@@ -371,7 +373,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
             const int32_t a_c = bk[v->bank].a_c, r_c = bk[v->bank].r_c, d_c = bk[v->bank].d_c;
             const int32_t k_q16 = bk[v->bank].k_q16, cut0 = bk[v->bank].cut0, env_amt = bk[v->bank].env_amt;
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
-            const uint32_t fm = bk[v->bank].eng == 1u, dx = bk[v->bank].eng == 2u;
+            const uint32_t fm = bk[v->bank].eng == 1u, dx = bk[v->bank].eng == 2u, chip = bk[v->bank].eng == 4u;
             const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
             if (v->glide_step) {                  /* (3.2) GLIDE: the pitch slides to the note's (analog / FM; DX jumps) */
                 uint32_t target = fs_note_inc(v->note);
@@ -440,6 +442,13 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                 for (j = 0; j < m; j++) {
                     int32_t t1, t2, s1, s2, q, o, x, v1, v2, v3, y;
                     if (dx) { y = dx_out[j] >> 10; goto mix; }   /* DX: its block as it is */
+                    if (chip) {                          /* CHIP: one square (duty from WAVE) + a square sub — a GBA channel, no detune */
+                        int32_t di = (wv >> 14) & 3u;    /* WAVE picks the duty: 12.5 / 25 / 50 / 75% */
+                        int32_t th = di == 0 ? 8192 : di == 1 ? 16384 : di == 2 ? 32768 : 49152;
+                        o = ((int32_t)(p1 >> 16) < th) ? ONE : -ONE;
+                        x = sub ? o + mul16(((int32_t)(p3 >> 16) < 32768) ? ONE : -ONE, sub) : o;
+                        goto filt;
+                    }
                     if (fm) {                           /* two FM pairs, a sine sub */
                         uint32_t m1 = (uint32_t)mul16(fs_sin(p4) << 1, idx) << 16, m2 = (uint32_t)mul16(fs_sin(p5) << 1, idx) << 16;
                         o = (fs_sin(p1 + m1) + fs_sin(p2 + m2));          /* (Q15 + Q15: Q16 / 2 x 2) */
