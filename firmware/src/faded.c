@@ -1486,8 +1486,8 @@ static void gn_value(uint32_t row, char *s)
     switch (row) {
     case 0:  if (gn_queue_track >= 0) put(s, "QUEUED"); break;
     case 1:  put(s, TIMING[gn.timing]); break;
-    case 2:  if (gn.config.scale == GN_HOME) put(put(s, "HOME "), SCALE[set.scale].name); else put(s, GN_SCALE_NAME[gn.config.scale]); break;
-    case 3:  if (gn.config.scale == GN_HOME) put(put(s, NOTE_NAME[set.root]), " (HOME)"); else put(s, NOTE_NAME[gn.config.root]); break;
+    case 2:  if (gn.config.scale == GN_HOME) put(put(s, "HOME "), scale_name()); else put(s, GN_SCALE_NAME[gn.config.scale]); break;
+    case 3:  if (gn.config.scale == GN_HOME) put(put(s, NOTE_NAME[eff_root()]), " (HOME)"); else put(s, NOTE_NAME[gn.config.root]); break;
     case 4:  note_name(s, gn.config.note_min); break;
     case 5:  note_name(s, gn.config.note_max); break;
     case 6:  put(put_u(s, gn.config.density), "%"); break;

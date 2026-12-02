@@ -119,8 +119,13 @@ const FM1 = (() => {
     return null; }
   let onWait = null;
   async function waitFor(want, secs) { const end = Date.now() + secs * 1000;
-    try { await init(); } catch (_) {}   // once: Chrome adds the replugged FM-1 to this list itself
+    let tries = 0;
+    try { await init(); } catch (_) {}
     while (Date.now() < end) {
+      // Windows is slow to re-enumerate a replugged USB device and Chrome's
+      // port list can go stale: re-ask for MIDI access every few passes so a
+      // loader that just appeared is actually in the list we scan.
+      if (++tries % 5 === 0) { try { await init(); } catch (_) {} }
       if (onWait) onWait([...access.inputs.values()].map(i => i.name + (i.state === "disconnected" ? " (gone)" : "")).join(", ") || "none");
       const d = await find(want); if (d) return d; await sleep(1000); } return null; }
   async function serve(link, image, finish, idle, progress) {
@@ -149,7 +154,7 @@ const FM1 = (() => {
       dev.link.close();
       if (!r.finished) throw new Error("the FM-1 stopped answering; nothing was written");
       step("switching to update mode…"); await sleep(3000);
-      ota = await waitFor(i => i.loader, 10);
+      ota = await waitFor(i => i.loader, 30);   /* Windows re-enumeration is slow: give the loader time before asking for a replug */
       if (!ota) { step("now unplug the fm-1's usb cable and plug it back in. it carries on by itself"); ota = await waitFor(i => i.loader, 120); }
       if (!ota) throw new Error("the update loader did not appear (chrome sees: " + [...access.inputs.values()].map(i => i.name + " " + i.state).join(", ") + "). Replug the USB cable and press connect, then install again");
     }
