@@ -196,6 +196,20 @@ function assignKey(idx, k) {
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
   refresh();
 }
+function fillBlankKeys(idx) {   // assign all to next available: the picked chord fills every blank key (its scale degree's root each), assigned keys are left alone
+  if (!sel || sel.map !== idx) { log("pick a chord first — then this fills every blank key with it"); return; }
+  const type = sel.type, m = mapState(idx), iv = SCALES[m.scale][1];
+  let n = 0;
+  for (let k = 0; k < NKEY; k++) {
+    if (m.key_type[k] < INKEY) continue;
+    setKey(idx, k, (m.root + iv[WHITE_OF[k] % iv.length]) % 12, type);
+    n++;
+  }
+  sel = null;
+  document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
+  log(n ? `filled ${n} blank key${n === 1 ? "" : "s"} with ${CHORDS[type]}` : "no blank keys — they're all assigned already");
+  refresh();
+}
 function setAllKeys(idx, type) {   // the master type: every key takes this type (an assigned key keeps its root, a blank key takes its scale degree's root)
   const m = mapState(idx), iv = SCALES[m.scale][1];
   for (let k = 0; k < NKEY; k++) {
@@ -271,12 +285,13 @@ function show(list) {
       <div class="row"><label for="nm_${m.idx}">name</label><input type="text" id="nm_${m.idx}" maxlength="${NAME_N}" placeholder="MAP ${m.idx + 1}" value="${m.name.replace(/"/g, "&quot;")}">
       <label for="sc_${m.idx}">scale</label><select id="sc_${m.idx}">${scOpts}</select>
       <label for="rt_${m.idx}">root</label><select id="rt_${m.idx}">${rtOpts}</select></div>
-      <div class="row"><label for="all_${m.idx}">all keys</label><select id="all_${m.idx}">${allOpts}</select><span style="color:#6d6a58">sets every key to one type — each key keeps its own root, or takes its scale note if it was blank. change keys one by one after, as usual.</span></div>
+      <div class="row"><label for="all_${m.idx}">all keys</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every key to one type — each key keeps its own root, or takes its scale note if it was blank. change keys one by one after, as usual. the button fills only the blank keys with the chord you picked.</span></div>
       <div class="degs" id="dg_${m.idx}"></div>
       <div class="kb" id="kb_${m.idx}"></div>`;
     host.appendChild(d);
     $(`nm_${m.idx}`).addEventListener("input", refresh);
     $(`all_${m.idx}`).addEventListener("change", e => { const v = e.target.value; if (v === "") return; setAllKeys(m.idx, +v); e.target.value = ""; });
+    $(`fill_${m.idx}`).addEventListener("click", () => fillBlankKeys(m.idx));
     $(`sc_${m.idx}`).addEventListener("change", () => { renderPalette(m.idx); renderKeyboard(m.idx, mapState(m.idx)); refresh(); });
     $(`rt_${m.idx}`).addEventListener("change", () => { renderPalette(m.idx); renderKeyboard(m.idx, mapState(m.idx)); refresh(); });
     renderPalette(m.idx);
