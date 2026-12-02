@@ -198,10 +198,10 @@ function assignKey(idx, k) {
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
   refresh();
 }
-function fillBlankKeys(idx) {   // assign all to next available: the next 7 blank keys only, a black key counts as a key; each takes its own note's box chord (D#Maj7 included)
+function fillBlankKeys(idx) {   // assign all to next available: the next 12 blank keys only (one full set of note boxes), a black key counts as a key; each takes its own note's box chord (D#Maj7 included)
   const m = mapState(idx), iv = SCALES[m.scale][1];
   let n = 0;
-  for (let k = 0; k < NKEY && n < 7; k++) {
+  for (let k = 0; k < NKEY && n < 12; k++) {
     if (m.key_type[k] < INKEY) continue;
     const w = WHITE_OF[k] % iv.length;
     let note = (m.root + iv[w]) % 12;   // the white key's degree note
@@ -289,7 +289,7 @@ function show(list) {
       <div class="row"><label for="nm_${m.idx}">name</label><input type="text" id="nm_${m.idx}" maxlength="${NAME_N}" placeholder="MAP ${m.idx + 1}" value="${m.name.replace(/"/g, "&quot;")}">
       <label for="sc_${m.idx}">scale</label><select id="sc_${m.idx}">${scOpts}</select>
       <label for="rt_${m.idx}">root</label><select id="rt_${m.idx}">${rtOpts}</select></div>
-      <div class="row"><label for="all_${m.idx}">all notes</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every note box to one type — the keyboard is untouched until you assign. the note boxes cover all 12 notes, sharps included, so a D#Maj7 is just the D# box set to MAJ7. the button assigns the next 7 blank keys only (a black key counts as a key), each taking its own note's box chord.</span></div>
+      <div class="row"><label for="all_${m.idx}">all notes</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every note box to one type — the keyboard is untouched until you assign. the note boxes cover all 12 notes, sharps included, so a D#Maj7 is just the D# box set to MAJ7. the button assigns the next 12 blank keys only (a black key counts as a key), each taking its own note's box chord.</span></div>
       <div class="degs" id="dg_${m.idx}"></div>
       <div class="kb" id="kb_${m.idx}"></div>`;
     host.appendChild(d);
