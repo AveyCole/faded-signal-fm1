@@ -196,29 +196,30 @@ function assignKey(idx, k) {
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
   refresh();
 }
-function fillBlankKeys(idx) {   // assign all to next available: the picked chord fills every blank key (its scale degree's root each), assigned keys are left alone
-  if (!sel || sel.map !== idx) { log("pick a chord first — then this fills every blank key with it"); return; }
-  const type = sel.type, m = mapState(idx), iv = SCALES[m.scale][1];
+function fillBlankKeys(idx) {   // assign all to next available: each blank key takes its degree's note-box chord; assigned keys are left alone
+  const m = mapState(idx), iv = SCALES[m.scale][1];
   let n = 0;
   for (let k = 0; k < NKEY; k++) {
     if (m.key_type[k] < INKEY) continue;
-    setKey(idx, k, (m.root + iv[WHITE_OF[k] % iv.length]) % 12, type);
+    const d = WHITE_OF[k] % iv.length;
+    const dd = $(`ch_${idx}_${d}`);
+    if (!dd) continue;
+    const type = +dd.value;
+    if (type === INKEY) continue;
+    setKey(idx, k, (m.root + iv[d]) % 12, type);
     n++;
   }
   sel = null;
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
-  log(n ? `filled ${n} blank key${n === 1 ? "" : "s"} with ${CHORDS[type]}` : "no blank keys — they're all assigned already");
+  log(n ? `assigned ${n} blank key${n === 1 ? "" : "s"} from the note boxes` : "no blank keys to assign — they're all set already, or the note boxes are all IN KEY");
   refresh();
 }
-function setAllKeys(idx, type) {   // the master type: every key takes this type (an assigned key keeps its root, a blank key takes its scale degree's root)
+function setAllPalette(idx, type) {   // the master type: every note box's dropdown takes this type; the keyboard is untouched until you assign
   const m = mapState(idx), iv = SCALES[m.scale][1];
-  for (let k = 0; k < NKEY; k++) {
-    const root = m.key_type[k] < INKEY ? m.key_root[k] : (m.root + iv[WHITE_OF[k] % iv.length]) % 12;
-    setKey(idx, k, root, type);
+  for (let d = 0; d < iv.length; d++) {
+    const dd = $(`ch_${idx}_${d}`);
+    if (dd) dd.value = String(type);
   }
-  sel = null;
-  document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
-  refresh();
 }
 function setKey(idx, k, root, type) {
   const el = $(`kt_${idx}_${k}`);
@@ -280,17 +281,17 @@ function show(list) {
     const d = document.createElement("div"); d.className = "map";
     const scOpts = SCALES.map((s, i) => `<option value="${i}"${m.scale === i ? " selected" : ""}>${s[0]}</option>`).join("");
     const rtOpts = NOTES.map((n, i) => `<option value="${i}"${m.root === i ? " selected" : ""}>${n}</option>`).join("");
-    const allOpts = `<option value="" selected>set all keys to…</option>` + CHORDS.map((c, i) => `<option value="${i}">${c}</option>`).join("") + `<option value="${INKEY}">IN KEY</option>`;
+    const allOpts = `<option value="" selected>set all note boxes to…</option>` + CHORDS.map((c, i) => `<option value="${i}">${c}</option>`).join("") + `<option value="${INKEY}">IN KEY</option>`;
     d.innerHTML = `<h3>map ${m.idx + 1}</h3>
       <div class="row"><label for="nm_${m.idx}">name</label><input type="text" id="nm_${m.idx}" maxlength="${NAME_N}" placeholder="MAP ${m.idx + 1}" value="${m.name.replace(/"/g, "&quot;")}">
       <label for="sc_${m.idx}">scale</label><select id="sc_${m.idx}">${scOpts}</select>
       <label for="rt_${m.idx}">root</label><select id="rt_${m.idx}">${rtOpts}</select></div>
-      <div class="row"><label for="all_${m.idx}">all keys</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every key to one type — each key keeps its own root, or takes its scale note if it was blank. change keys one by one after, as usual. the button fills only the blank keys with the chord you picked.</span></div>
+      <div class="row"><label for="all_${m.idx}">all notes</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every note box to one type — the keyboard is untouched until you assign. change note boxes one by one after, as usual, then the button sends each note box's chord to its blank keys.</span></div>
       <div class="degs" id="dg_${m.idx}"></div>
       <div class="kb" id="kb_${m.idx}"></div>`;
     host.appendChild(d);
     $(`nm_${m.idx}`).addEventListener("input", refresh);
-    $(`all_${m.idx}`).addEventListener("change", e => { const v = e.target.value; if (v === "") return; setAllKeys(m.idx, +v); e.target.value = ""; });
+    $(`all_${m.idx}`).addEventListener("change", e => { const v = e.target.value; if (v === "") return; setAllPalette(m.idx, +v); e.target.value = ""; });
     $(`fill_${m.idx}`).addEventListener("click", () => fillBlankKeys(m.idx));
     $(`sc_${m.idx}`).addEventListener("change", () => { renderPalette(m.idx); renderKeyboard(m.idx, mapState(m.idx)); refresh(); });
     $(`rt_${m.idx}`).addEventListener("change", () => { renderPalette(m.idx); renderKeyboard(m.idx, mapState(m.idx)); refresh(); });
