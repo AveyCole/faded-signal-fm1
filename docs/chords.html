@@ -37,6 +37,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .degs { display: grid; grid-template-columns: repeat(3, max-content); gap: 2px; margin: 4px 0; }
 .deg { display: inline-block; border: 1px solid #77705a; background: #ece3c9; padding: 5px 6px; margin: 2px; text-align: center; min-width: 78px; cursor: grab; }
 .deg.sel { background: #e8b48a; border-color: #a8552a; box-shadow: 0 0 0 2px #a8552a; }
+.deg.in .nt { color: #a8552a; }
 .deg .nt { font: bold 14px "Courier New", monospace; color: #4d5246; display: block; }
 .deg select { font: 11px "Courier New", monospace; margin-top: 3px; width: 100%; }
 .kb { position: relative; height: 92px; margin: 8px 0 4px; user-select: none; }
@@ -162,18 +163,19 @@ function mapState(idx) {
   }
   return { idx, name, scale, root, key_root, key_type };
 }
-function renderPalette(idx) {
+function renderPalette(idx) {   // all 12 notes, sharps included: D#Maj7 is a real chord, and the palette is where you build it; the scale's own notes are shown in red
   const host = $(`dg_${idx}`); host.textContent = "";
   const m = mapState(idx), iv = SCALES[m.scale][1];
-  for (let d = 0; d < iv.length; d++) {
-    const nt = degreeNote(m, d), root = (m.root + iv[d]) % 12;
-    const box = document.createElement("span"); box.className = "deg"; box.draggable = true;
+  const inScale = new Set(iv.map(x => (m.root + x) % 12));
+  for (let root = 0; root < 12; root++) {
+    const nt = NOTES[root];
+    const box = document.createElement("span"); box.className = "deg" + (inScale.has(root) ? " in" : ""); box.draggable = true;
     const sel = CHORDS.map((c, i) => `<option value="${i}">${c}</option>`).join("") + `<option value="${INKEY}">IN KEY</option>`;
-    box.innerHTML = `<span class="nt">${nt}</span><select id="ch_${idx}_${d}" aria-label="chord for ${nt}">${sel}</select>`;
+    box.innerHTML = `<span class="nt">${nt}</span><select id="ch_${idx}_${root}" aria-label="chord for ${nt}">${sel}</select>`;
     const dd = box.querySelector("select");
-    dd.addEventListener("change", () => { pickChord(idx, d, root, +dd.value, box); });
-    box.addEventListener("click", e => { if (e.target.tagName !== "SELECT") pickChord(idx, d, root, +dd.value, box); });
-    box.addEventListener("dragstart", e => { pickChord(idx, d, root, +dd.value, box); e.dataTransfer.setData("text/plain", JSON.stringify({ root, type: +dd.value })); });
+    dd.addEventListener("change", () => { pickChord(idx, root, root, +dd.value, box); });
+    box.addEventListener("click", e => { if (e.target.tagName !== "SELECT") pickChord(idx, root, root, +dd.value, box); });
+    box.addEventListener("dragstart", e => { pickChord(idx, root, root, +dd.value, box); e.dataTransfer.setData("text/plain", JSON.stringify({ root, type: +dd.value })); });
     host.appendChild(box);
   }
 }
@@ -196,28 +198,29 @@ function assignKey(idx, k) {
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
   refresh();
 }
-function fillBlankKeys(idx) {   // assign all to next available: each blank key takes its degree's note-box chord; assigned keys are left alone
+function fillBlankKeys(idx) {   // assign all to next available: the next 7 blank keys only, a black key counts as a key; each takes its own note's box chord (D#Maj7 included)
   const m = mapState(idx), iv = SCALES[m.scale][1];
   let n = 0;
-  for (let k = 0; k < NKEY; k++) {
+  for (let k = 0; k < NKEY && n < 7; k++) {
     if (m.key_type[k] < INKEY) continue;
-    const d = WHITE_OF[k] % iv.length;
-    const dd = $(`ch_${idx}_${d}`);
+    const w = WHITE_OF[k] % iv.length;
+    let note = (m.root + iv[w]) % 12;   // the white key's degree note
+    if (BLACK_KEY(k)) note = (note + 1) % 12;   // a black key is the sharp above the white key to its left
+    const dd = $(`ch_${idx}_${note}`);
     if (!dd) continue;
     const type = +dd.value;
     if (type === INKEY) continue;
-    setKey(idx, k, (m.root + iv[d]) % 12, type);
+    setKey(idx, k, note, type);
     n++;
   }
   sel = null;
   document.querySelectorAll(".deg.sel").forEach(e => e.classList.remove("sel"));
-  log(n ? `assigned ${n} blank key${n === 1 ? "" : "s"} from the note boxes` : "no blank keys to assign — they're all set already, or the note boxes are all IN KEY");
+  log(n ? `assigned the next ${n} blank key${n === 1 ? "" : "s"} from the note boxes` : "no blank keys to assign — they're all set already, or the note boxes are all IN KEY");
   refresh();
 }
 function setAllPalette(idx, type) {   // the master type: every note box's dropdown takes this type; the keyboard is untouched until you assign
-  const m = mapState(idx), iv = SCALES[m.scale][1];
-  for (let d = 0; d < iv.length; d++) {
-    const dd = $(`ch_${idx}_${d}`);
+  for (let root = 0; root < 12; root++) {
+    const dd = $(`ch_${idx}_${root}`);
     if (dd) dd.value = String(type);
   }
 }
@@ -286,7 +289,7 @@ function show(list) {
       <div class="row"><label for="nm_${m.idx}">name</label><input type="text" id="nm_${m.idx}" maxlength="${NAME_N}" placeholder="MAP ${m.idx + 1}" value="${m.name.replace(/"/g, "&quot;")}">
       <label for="sc_${m.idx}">scale</label><select id="sc_${m.idx}">${scOpts}</select>
       <label for="rt_${m.idx}">root</label><select id="rt_${m.idx}">${rtOpts}</select></div>
-      <div class="row"><label for="all_${m.idx}">all notes</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every note box to one type — the keyboard is untouched until you assign. change note boxes one by one after, as usual, then the button sends each note box's chord to its blank keys.</span></div>
+      <div class="row"><label for="all_${m.idx}">all notes</label><select id="all_${m.idx}">${allOpts}</select><button id="fill_${m.idx}" type="button">assign all to next available</button><span style="color:#6d6a58">sets every note box to one type — the keyboard is untouched until you assign. the note boxes cover all 12 notes, sharps included, so a D#Maj7 is just the D# box set to MAJ7. the button assigns the next 7 blank keys only (a black key counts as a key), each taking its own note's box chord.</span></div>
       <div class="degs" id="dg_${m.idx}"></div>
       <div class="kb" id="kb_${m.idx}"></div>`;
     host.appendChild(d);
