@@ -87,8 +87,8 @@ int main(void)
         fs_groove_v7_t v7;
         memset(&v7, 0, sizeof v7);
         v7.ver = 7; v7.pages = 2; v7.bpm = 100;
-        g_groove_from_v7(&fs_g, &v7);
-        CHECK(fs_g.ver == 8u, "v7->v8: ver is 8");
+        { static fs_groove9_t g9; g_groove_from_v7(&g9, &v7); CHECK(g9.ver == 8u, "v7->v8: ver is 8"); g_groove_narrow(&fs_g, &g9); }
+        CHECK(fs_g.ver == G_VER, "-> 3.10: ver is 9");
         for (s = 0; s < G_NT; s++) CHECK(fs_g.plen[s] == 0u, "v7->v8: every track's plen is 0 (the whole page)");
         CHECK(fs_g.bpm == 100u, "v7->v8: the tempo carries over");
         CHECK(g_len() == 32u, "v7->v8: 2 pages of 16 is 32 steps");

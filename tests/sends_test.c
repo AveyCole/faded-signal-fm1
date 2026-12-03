@@ -14,15 +14,15 @@ static uint32_t fails;
 static int64_t bus_energy(int32_t *b) { int64_t e = 0; uint32_t i; for (i = 0; i < 256u; i++) { int32_t v = b[i]; e += v < 0 ? -(int64_t)v : (int64_t)v; } return e; }
 static int64_t hex_delay(uint8_t send)
 {
-    fs_g.send_d[M_HEX] = send; fs_g.send_r[M_HEX] = 0;
-    fs_seq_note(G_HEX_ID, 60, 65536, 100000, 0, 0, ONE, ONE, 1);
+    fs_g.send_d[M_SYN] = send; fs_g.send_r[M_SYN] = 0;
+    fs_seq_note(G_SYN_ID, 60, 65536, 100000, 0, 0, ONE, ONE, 1);
     run(4);
     return bus_energy(fs_dsend[0]) + bus_energy(fs_dsend[1]);
 }
 static int64_t hex_reverb(uint8_t send)
 {
-    fs_g.send_r[M_HEX] = send; fs_g.send_d[M_HEX] = 0;
-    fs_seq_note(G_HEX_ID, 60, 65536, 100000, 0, 0, ONE, ONE, 1);
+    fs_g.send_r[M_SYN] = send; fs_g.send_d[M_SYN] = 0;
+    fs_seq_note(G_SYN_ID, 60, 65536, 100000, 0, 0, ONE, ONE, 1);
     run(4);
     return bus_energy(fs_rsend[0]) + bus_energy(fs_rsend[1]);
 }
@@ -71,12 +71,12 @@ int main(void)
     printf("kick reverb send 0: bus energy %lld\n", (long long)e_none);
     CHECK(e_none < e_drum / 20, "a drum's reverb send off sends nothing");
     /* the MIXER pages: LEVEL writes VOL, DELAY writes send_d, REVERB writes send_r */
-    mix_page = 0; mix_set(M_HEX, 10);
-    CHECK(fs_g.prm[M_HEX][G_VOL] != 0, "LEVEL page writes the volume");
-    mix_page = 1; fs_g.send_d[M_HEX] = 50; mix_set(M_HEX, 10);
-    CHECK(fs_g.send_d[M_HEX] > 50u, "DELAY page writes the delay send");
-    mix_page = 2; fs_g.send_r[M_HEX] = 50; mix_set(M_HEX, 10);
-    CHECK(fs_g.send_r[M_HEX] > 50u, "REVERB page writes the reverb send");
+    mix_page = 0; mix_set(M_SYN, 10);
+    CHECK(fs_g.prm[M_SYN][G_VOL] != 0, "LEVEL page writes the volume");
+    mix_page = 1; fs_g.send_d[M_SYN] = 50; mix_set(M_SYN, 10);
+    CHECK(fs_g.send_d[M_SYN] > 50u, "DELAY page writes the delay send");
+    mix_page = 2; fs_g.send_r[M_SYN] = 50; mix_set(M_SYN, 10);
+    CHECK(fs_g.send_r[M_SYN] > 50u, "REVERB page writes the reverb send");
     mix_page = 1; mix_set(G_NT, 10);          /* LIV on the DELAY page: SPACE */
     CHECK(set.p[P_SPACE] != 0, "LIV on a send page writes SPACE");
     puts(fails ? "FAILED" : "all send tests pass");

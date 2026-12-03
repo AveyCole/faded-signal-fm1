@@ -36,19 +36,19 @@ int main(void)
         uint32_t t;
         memset(&old, 0, sizeof old);
         old.ver = 5; old.kit = 2; old.swing = 62; old.pages = 2;
-        old.llen[M_HEX] = 3; old.llen[M_KICK] = 5;
-        old.prm[M_HEX][G_VOL] = 100; old.note[0][4] = 65;
-        old.warp[M_KICK] = 1; old.send_d[M_HEX] = 90; old.send_r[M_HEX] = 90; old.glide[0] = 40;
-        g_groove_from_v5(&g, &old);
+        old.llen[M_SYN] = 3; old.llen[M_KICK] = 5;
+        old.prm[M_SYN][G_VOL] = 100; old.note[0][4] = 65;
+        old.warp[M_KICK] = 1; old.send_d[M_SYN] = 90; old.send_r[M_SYN] = 90; old.glide[0] = 40;
+        { static fs_groove9_t g9; g_groove_from_v5(&g9, &old); g_groove_narrow(&g, &g9); }
         printf("migrated: ver %u kit %u swing %u pages %u\n", (unsigned)g.ver, (unsigned)g.kit, (unsigned)g.swing, (unsigned)g.pages);
         CHECK(g.ver == G_VER, "version bumped to 6");
         CHECK(g.kit == 2u && g.swing == 62u && g.pages == 2u, "the old fields survive");
-        CHECK(g.llen[M_HEX] == 3u && g.llen[M_KICK] == 5u, "the lane lengths survive");
-        CHECK(g.prm[M_HEX][G_VOL] == 100u && g.note[0][4] == 65u, "the params and notes survive");
-        CHECK(g.warp[M_KICK] == 1u && g.send_d[M_HEX] == 90u && g.send_r[M_HEX] == 90u && g.glide[0] == 40u, "the 3.2 fields survive");
+        CHECK(g.llen[M_SYN] == 3u && g.llen[M_KICK] == 5u, "the lane lengths survive");
+        CHECK(g.prm[M_SYN][G_VOL] == 100u && g.note[0][4] == 65u, "the params and notes survive");
+        CHECK(g.warp[M_KICK] == 1u && g.send_d[M_SYN] == 90u && g.send_r[M_SYN] == 90u && g.glide[0] == 40u, "the 3.2 fields survive");
         for (t = 0; t < G_NT; t++) CHECK(g.hum[t] == 0u, "HUMANIZE off after migration");
-        printf("sizeof v5 %u, sizeof v6 %u\n", (unsigned)sizeof(fs_groove_v5_t), (unsigned)sizeof(fs_groove_t));
-        CHECK(sizeof(fs_groove_t) == sizeof(fs_groove_v5_t) + 20u, "v8 is v5 plus 20 bytes");
+        printf("sizeof v5 %u, sizeof v6 %u\n", (unsigned)sizeof(fs_groove_v5_t), (unsigned)sizeof(fs_groove9_t));
+        CHECK(sizeof(fs_groove9_t) == sizeof(fs_groove_v5_t) + 20u, "v8 is v5 plus 20 bytes");
     }
     /* timing: a one-step kick, humanize off, fires exactly on the step */
     reset();
@@ -116,15 +116,15 @@ int main(void)
     }
     /* the mixer: a fourth page, HUMANIZE, per track (the keys and SWING: none) */
     reset();
-    fs_g.hum[M_KICK] = 40; fs_g.hum[M_HEX] = 90;
+    fs_g.hum[M_KICK] = 40; fs_g.hum[M_SYN] = 90;
     mix_page = 3;
     CHECK(mix_get(M_KICK) == 40u, "mixer human: the kick reads 40");
-    CHECK(mix_get(M_HEX) == 90u, "mixer human: HEX reads 90");
+    CHECK(mix_get(M_SYN) == 90u, "mixer human: HEX reads 90");
     CHECK(mix_get(G_NT) == 0u && mix_get(MIX_N - 1u) == 0u, "mixer human: the keys and SWING read 0");
     mix_set(M_KICK, 5);
     CHECK(fs_g.hum[M_KICK] == 50u, "mixer human: the knob turns the kick up");
-    mix_set(M_HEX, -50);
-    CHECK(fs_g.hum[M_HEX] == 0u, "mixer human: the knob clamps at 0");
+    mix_set(M_SYN, -50);
+    CHECK(fs_g.hum[M_SYN] == 0u, "mixer human: the knob clamps at 0");
     mix_page = 0;
     CHECK(mix_get(M_KICK) == fs_g.prm[M_KICK][G_VOL], "mixer level: unchanged by the human page");
     puts(fails ? "FAILED" : "all humanize tests pass");

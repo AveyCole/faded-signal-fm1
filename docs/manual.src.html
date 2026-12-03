@@ -108,7 +108,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
   <div class="tablebox"><table>
     <thead><tr><th>Control</th><th>What it does</th></tr></thead>
     <tbody>
-      <tr><td><span class="kbd">PRESETS</span></td><td>Next or previous sound. On GROOVE: the drum kit, or the sound of the selected HEX, CHD or FM track. On SONGS: picks a song slot.</td></tr>
+      <tr><td><span class="kbd">PRESETS</span></td><td>Next or previous sound. On GROOVE: the drum kit, or the sound of the selected SYN or CHD track. On SONGS: picks a song slot.</td></tr>
       <tr><td><span class="kbd">ALGORITHM</span></td><td>The scale (18 to choose from). On GROOVE and GENIE: the track. On FX: the effect being edited.</td></tr>
       <tr><td><span class="kbd">SELECT</span></td><td>Walks the sound pages: TONE (home), FILTER, ENVELOPE, TAPE, GLOBAL. On SONGS: picks a song slot. On GENIE: the setting.</td></tr>
       <tr><td><span class="kbd">KNOB 1–4</span></td><td>The four values on screen.</td></tr>
@@ -121,7 +121,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
       <tr><td><span class="kbd">OCT−</span> <span class="kbd">OCT+</span></td><td>The octave. On GROOVE: which page of 16 steps is shown.</td></tr>
       <tr><td><span class="kbd">SEQ</span></td><td>Opens GROOVE. Press again to go back.</td></tr>
       <tr><td><span class="kbd">PLAY</span></td><td>Starts and stops the groove from any page.</td></tr>
-      <tr><td><span class="kbd">REC</span></td><td>Records what you play into the groove: a single note goes to HEX (or FM when FM is the selected track), a chord to CHD, a drum hit to its drum track.</td></tr>
+      <tr><td><span class="kbd">REC</span></td><td>Records what you play into the groove: a single note goes to SYN, a chord to CHD, a drum hit to its drum track.</td></tr>
       <tr><td><span class="kbd">ARP</span></td><td>The arpeggiator on and off. On GROOVE: removes a held step's locks; held 0.7 s, clears the whole track.</td></tr>
       <tr><td><span class="kbd">SAVE</span></td><td>Tap: saves the sound to the next USER slot (on GROOVE: saves the groove now). Hold 0.6 s: opens SONGS.</td></tr>
     </tbody>
@@ -183,7 +183,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
           <tr><td>SHAPE</td><td><span class="val">SINE</span>, <span class="val">TRI</span>, <span class="val">SAW</span>, <span class="val">SQUARE</span> or <span class="val">S+H</span> (a new random value each cycle).</td></tr>
         </tbody>
       </table></div>
-      <p class="note">The LFO works on the keys' sound, not on the HEX, CHD and FM tracks' own sounds. Its settings are kept through a power-off.</p>
+      <p class="note">The LFO works on the keys' sound, not on the SYN and CHD tracks' own sounds. Its settings are kept through a power-off.</p>
     </div>
   </div>
 </section>
@@ -198,8 +198,8 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
   <div class="tablebox"><table>
     <thead><tr><th>Knob</th><th>Does</th></tr></thead>
     <tbody>
-      <tr><td>SOURCE</td><td>Any track (KICK, SNARE, METAL, PERC, DR5, DR6, HEX, CHORD, FM) or <span class="val">KEYS</span>, the notes you play.</td></tr>
-      <tr><td>TARGET</td><td><span class="val">SYNTHS</span> (everything the synth plays), <span class="val">KEYS</span>, <span class="val">HEX</span>, <span class="val">CHORD</span>, <span class="val">FM</span>, <span class="val">LANES</span> (the three synth tracks), <span class="val">DRUMS</span> or <span class="val">ALL</span>. The source is never ducked by itself.</td></tr>
+      <tr><td>SOURCE</td><td>Any track (KICK, SNARE, METAL, PERC, DR5, DR6, SYNTH, CHORD) or <span class="val">KEYS</span>, the notes you play.</td></tr>
+      <tr><td>TARGET</td><td><span class="val">SYNTHS</span> (everything the synth plays), <span class="val">KEYS</span>, <span class="val">SYNTH</span>, <span class="val">CHORD</span>, <span class="val">LANES</span> (the two synth tracks), <span class="val">DRUMS</span> or <span class="val">ALL</span>. The source is never ducked by itself.</td></tr>
       <tr><td>AMOUNT</td><td>How far it ducks; <span class="val">OFF</span> at 0.</td></tr>
       <tr><td>RELEASE</td><td>How long it takes to come back: 10 ms to 1 s.</td></tr>
       <tr><td>ATTACK · HOLD</td><td>How fast it ducks (0–50 ms) and how long it stays down (0–250 ms).</td></tr>
@@ -249,7 +249,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
   <div class="pair">
     <img class="screen" src="shot:mixer" alt="MIXER page with eleven faders">
     <div>
-      <p>Tap <span class="kbd">EDIT</span> for eleven faders: the nine groove tracks (KCK, SNR, MTL, PRC, DR5, DR6, HEX, CHD, FM), LIV for what you play on the keys, and SWG for the groove's swing.</p>
+      <p>Tap <span class="kbd">EDIT</span> for ten faders: the eight groove tracks (KCK, SNR, MTL, PRC, DR5, DR6, SYN, CHD), LIV for what you play on the keys, and SWG for the groove's swing.</p>
       <p>The knobs move four faders at a time; those four are lit and named. <span class="kbd">SEL</span> moves to the next four. The fader you turn is named with its value at the bottom.</p>
     </div>
   </div>
@@ -258,15 +258,15 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
 <section id="groove">
   <h2>Groove</h2>
   <div class="pair">
-    <img class="screen" src="shot:groove" alt="GROOVE page: nine tracks of steps">
+    <img class="screen" src="shot:groove" alt="GROOVE page: eight tracks of steps">
     <div>
-      <p>Press <span class="kbd">SEQ</span>. Nine tracks: six drums (KCK, SNR, MTL, PRC, DR5, DR6) and three synth tracks. HEX plays single notes, CHD plays chords, and FM plays its own FM sound.</p>
+      <p>Press <span class="kbd">SEQ</span>. Eight tracks: six drums (KCK, SNR, MTL, PRC, DR5, DR6) and two synth tracks. SYN plays single notes and CHD plays chords; each can take any sound, on any engine.</p>
       <ul>
         <li><span class="kbd">ALGORITHM</span> picks the track; its name lights up.</li>
         <li>The white keys are the 16 steps of the page shown. Tap to add a step, tap again to remove it.</li>
         <li>Black keys 1–9 mute and unmute the tracks.</li>
         <li><span class="kbd">OCT−</span> and <span class="kbd">OCT+</span> show the pattern's pages 1–4. The bar under the grid marks the page shown (bright) and the pattern's length.</li>
-        <li><span class="kbd">PRESETS</span> picks one of 14 drum kits (15 with your own user kit), or the sound of the HEX, CHD or FM track.</li>
+        <li><span class="kbd">PRESETS</span> picks one of 14 drum kits (15 with your own user kit), or the sound of the SYN or CHD track.</li>
       </ul>
       <p>DR5 is a clap and DR6 a tom on every built-in kit; on your own kit they play its samples 5 and 6.</p>
     </div>
@@ -274,7 +274,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
   <h3>Five knob sets</h3>
   <p>Press <span class="kbd">SEL</span> to move through them. Hold a step while turning a knob to lock that value to the step only (a p-lock). Locked steps show a dot.</p>
   <div class="shots">
-    <figure><img class="screen" src="shot:gs1" alt="Knob set 1 with a HEX step held"><figcaption><b>1 · SOUND</b>PITCH, DECAY, COLOR, SHAPE. On HEX, CHD and FM, a held step shows NOTE and LENGTH.</figcaption></figure>
+    <figure><img class="screen" src="shot:gs1" alt="Knob set 1 with a SYN step held"><figcaption><b>1 · SOUND</b>PITCH, DECAY, COLOR, SHAPE. On SYN and CHD, a held step shows NOTE and LENGTH.</figcaption></figure>
     <figure><img class="screen" src="shot:gs2" alt="Knob set 2"><figcaption><b>2 · LEVEL &amp; PAGES</b>VOL, PAN, PAGES (1–4), TEMPO. Raising PAGES copies the last page into the new, empty one.</figcaption></figure>
     <figure><img class="screen" src="shot:gs3" alt="Knob set 3 with a step held"><figcaption><b>3 · STEP</b>CHANCE, VELO, NUDGE, RATCH. With no step held, CHANCE sets the whole track's. See below.</figcaption></figure>
     <figure><img class="screen" src="shot:gs4" alt="Knob set 4: SPEED, LENGTH, MIDI, NOTE"><figcaption><b>4 · SPEED &amp; LENGTH</b>The track's own SPEED (2X, 1X, 1/2, 1/4, 1/8), its own LENGTH, its MIDI out channel, and a drum's NOTE.</figcaption></figure>
@@ -289,7 +289,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
 
 <section id="recording">
   <h2>Recording</h2>
-  <p>Press <span class="kbd">REC</span>, then <span class="kbd">PLAY</span>, and play. Notes struck within 80 ms of each other count as one take. Let go and a single note lands on HEX (or on FM when FM is the selected track), two or more on CHD as the chord you played, on the step you heard, as long as you held them. The track keeps the sound it was recorded with.</p>
+  <p>Press <span class="kbd">REC</span>, then <span class="kbd">PLAY</span>, and play. Notes struck within 80 ms of each other count as one take. Let go and a single note lands on SYN, two or more on CHD as the chord you played, on the step you heard, as long as you held them. The track keeps the sound it was recorded with.</p>
   <p>With drum keys on, each hit lands on its drum's track.</p>
   <div class="tablebox"><table>
     <thead><tr><th>GLOBAL · SEL · REC</th><th>What lands on the step</th></tr></thead>
@@ -422,7 +422,7 @@ footer { border-top: 1px solid var(--line); padding-top: 28px; color: var(--dim)
       <tr><td>MIDI in</td><td>GLOBAL · MIDI</td><td>Notes on USB and the TRS jack, on OMNI (all channels) or 1–16. Also the sustain pedal, pitch bend, the mod wheel and volume (CC 7).</td></tr>
       <tr><td>Keys out</td><td>GLOBAL · SEL · OUT</td><td>What you play on the FM-1's keys and the arpeggiator go out over USB. AS IN uses the in channel (channel 1 on OMNI); or pick 1–16.</td></tr>
       <tr><td>Thru</td><td>GLOBAL · SEL · THRU</td><td>ON passes everything from the TRS jack on to USB.</td></tr>
-      <tr><td>Groove out</td><td>GROOVE · knob set 4 · MIDI, NOTE</td><td>Each track can send its notes on its own channel (OFF by default). Drums send their NOTE (GM 36, 38, 42, 39, 37, 45 to start); HEX, CHD and FM send their notes and chords with their real lengths. Step VELO is the velocity (100 when not set); chance, ratchets and nudges apply. Stopping ends every held note.</td></tr>
+      <tr><td>Groove out</td><td>GROOVE · knob set 4 · MIDI, NOTE</td><td>Each track can send its notes on its own channel (OFF by default). Drums send their NOTE (GM 36, 38, 42, 39, 37, 45 to start); SYN and CHD send their notes and chords with their real lengths. Step VELO is the velocity (100 when not set); chance, ratchets and nudges apply. Stopping ends every held note.</td></tr>
       <tr><td>Clock out</td><td>always, while playing</td><td>24 pulses a quarter note over USB, with Start and Stop. Swing moves the steps, not the clock.</td></tr>
       <tr><td>Audio out</td><td>USB</td><td>The FM-1 is a USB audio interface (44.1 or 48 kHz, stereo): record it straight into a computer or phone. Since 3.1 the stream is complete and in step with the line out; 3.0 and earlier padded it, which sounded gritty and drifted.</td></tr>
     </tbody>

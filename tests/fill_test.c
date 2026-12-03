@@ -34,19 +34,19 @@ int main(void)
         uint32_t t;
         memset(&old, 0, sizeof old);
         old.ver = 6; old.kit = 2; old.swing = 62; old.pages = 2;
-        old.llen[M_HEX] = 3; old.llen[M_KICK] = 5;
-        old.prm[M_HEX][G_VOL] = 100; old.note[0][4] = 65;
+        old.llen[M_SYN] = 3; old.llen[M_KICK] = 5;
+        old.prm[M_SYN][G_VOL] = 100; old.note[0][4] = 65;
         for (t = 0; t < G_NT; t++) old.hum[t] = 40;
-        g_groove_from_v6(&g, &old);
+        { static fs_groove9_t g9; g_groove_from_v6(&g9, &old); g_groove_narrow(&g, &g9); }
         printf("migrated: ver %u kit %u bpm %u\n", (unsigned)g.ver, (unsigned)g.kit, (unsigned)g.bpm);
         CHECK(g.ver == G_VER, "version bumped to 7");
         CHECK(g.kit == 2u && g.swing == 62u && g.pages == 2u, "the old fields survive");
-        CHECK(g.llen[M_HEX] == 3u && g.llen[M_KICK] == 5u, "the lane lengths survive");
-        CHECK(g.prm[M_HEX][G_VOL] == 100u && g.note[0][4] == 65u, "the params and notes survive");
+        CHECK(g.llen[M_SYN] == 3u && g.llen[M_KICK] == 5u, "the lane lengths survive");
+        CHECK(g.prm[M_SYN][G_VOL] == 100u && g.note[0][4] == 65u, "the params and notes survive");
         for (t = 0; t < G_NT; t++) CHECK(g.hum[t] == 40u, "HUMANIZE survives migration");
         CHECK(g.bpm == 0u, "no tempo of its own: follow the global one");
-        printf("sizeof v6 %u, sizeof v7 %u\n", (unsigned)sizeof(fs_groove_v6_t), (unsigned)sizeof(fs_groove_t));
-        CHECK(sizeof(fs_groove_t) == sizeof(fs_groove_v6_t) + 10u, "v8 is v6 plus the tempo and page-length bytes");
+        printf("sizeof v6 %u, sizeof v7 %u\n", (unsigned)sizeof(fs_groove_v6_t), (unsigned)sizeof(fs_groove9_t));
+        CHECK(sizeof(fs_groove9_t) == sizeof(fs_groove_v6_t) + 10u, "v8 is v6 plus the tempo and page-length bytes");
         /* a bad tempo in a loaded groove: follow the global one */
         g.bpm = 250; fs_g = g; fs_groove_check();
         CHECK(fs_g.bpm == 0u, "a tempo outside 40..200 is dropped");

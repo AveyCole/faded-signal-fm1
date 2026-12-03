@@ -16,7 +16,7 @@ int main(void)
     fs_bpm = 100;
     fs_groove_default();
     for (t = 0; t < G_NT; t++) for (s = 0; s < 4u; s++) fs_g.steps[t][s] = 0;
-    for (s = 0; s < 16u; s++) { g_set(M_KICK, s, !(s & 3u)); g_set(M_HEX, s, !(s & 1u)); g_set(M_CHORD, s, !(s & 3u)); g_set(M_FM, s, (s & 1u)); }
+    for (s = 0; s < 16u; s++) { g_set(M_KICK, s, !(s & 3u)); g_set(M_SYN, s, !(s & 1u)); g_set(M_CHORD, s, !(s & 3u)); }
     fs_g.deflen[0] = 3; fs_g.deflen[1] = 6; fs_g.deflen[2] = 3;   /* long, overlapping notes and chords */
     fs_on(1, 60); fs_on(2, 64); fs_on(3, 67); fs_on(4, 71);        /* four keys held */
     fs_play = 1;

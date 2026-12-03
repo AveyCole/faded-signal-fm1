@@ -35,7 +35,7 @@ int main(void)
     for (k = 0; k < G_NPARAM; k++) after2[k] = fs_g.prm[g_track][k];
     { uint32_t diff = 0; for (k = 0; k < G_NPARAM; k++) if (after2[k] != after1[k]) diff++; CHECK(diff >= 3u, "a second scramble gives fresh values"); }
     /* a synth lane too */
-    g_track = M_HEX;
+    g_track = M_SYN;
     for (k = 0; k < G_NPARAM; k++) fs_g.prm[g_track][k] = 64;
     scramble_track();
     CHECK(fs_g.prm[g_track][G_VOL] >= 80u, "the synth lane's level stays audible too");

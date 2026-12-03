@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Faded Signal for FM-1: Sequence Genie, the 3DS Faded Signal's (source/genie.c, from Groovebox 3DS, ported there
  * from Supermodel REDUX) on this groove. The same 23 rows and the same generator; what the 3DS app writes as a
- * step's velocity, DECAY and PAN lock becomes a VOL, DECAY and PAN p-lock here, and HEX / CHORD notes go to the
+ * step's velocity, DECAY and PAN lock becomes a VOL, DECAY and PAN p-lock here, and SYNTH / CHORD notes go to the
  * step's own note (as the 3DS app's PITCH lock does). QUEUE: PAGE lands at the next page's first step, PATTERN at
  * the pattern's (the 3DS app has one page, so both are step 1 there). */
 #pragma once
@@ -74,8 +74,8 @@ static void gn_get(uint32_t t, gn_track_t *w)
     uint32_t s, k;
     for (k = 0; k < 4u; k++) w->steps[k] = fs_g.steps[t][k];
     for (s = 0; s < G_NS; s++) {
-        w->note[s] = t >= M_HEX ? fs_g.note[t - M_HEX][s] : 0u;
-        w->len[s] = t >= M_HEX ? fs_g.len[t - M_HEX][s] : 0u;
+        w->note[s] = t >= M_SYN ? fs_g.note[t - M_SYN][s] : 0u;
+        w->len[s] = t >= M_SYN ? fs_g.len[t - M_SYN][s] : 0u;
         w->nv[s] = t == M_CHORD ? fs_g.nv[s] : 0u;
         for (k = 0; k < G_NLK; k++) w->lk[s][k] = fs_lk[t][s][k];
     }
@@ -85,7 +85,7 @@ static void gn_put(uint32_t t, const gn_track_t *w)
     uint32_t s, k;
     for (k = 0; k < 4u; k++) fs_g.steps[t][k] = w->steps[k];
     for (s = 0; s < G_NS; s++) {
-        if (t >= M_HEX) { fs_g.note[t - M_HEX][s] = w->note[s]; fs_g.len[t - M_HEX][s] = w->len[s]; }
+        if (t >= M_SYN) { fs_g.note[t - M_SYN][s] = w->note[s]; fs_g.len[t - M_SYN][s] = w->len[s]; }
         if (t == M_CHORD) fs_g.nv[s] = w->nv[s];
         for (k = 0; k < G_NLK; k++) fs_lk[t][s][k] = w->lk[s][k];
     }
@@ -148,7 +148,7 @@ static int gn_generate(uint32_t track, uint32_t entropy)
     gn_config_t c = gn.config;
     uint8_t notes[64];
     gn_track_t work;
-    uint32_t melodic = track >= M_HEX, i;
+    uint32_t melodic = track >= M_SYN, i;
     if (track >= G_NT || !gn_valid()) return GR_BUSY;
     if (gn.timing && !fs_play) return GR_START_PLAYBACK;
     if (gn.timing && gn_queue_track >= 0) return GR_BUSY;
@@ -172,7 +172,7 @@ static int gn_generate(uint32_t track, uint32_t entropy)
         }
         gn_set(&work, i, hit);
         if (!hit) continue;
-        /* the drums take the rhythm; HEX and CHORD the notes too */
+        /* the drums take the rhythm; SYNTH and CHORD the notes too */
         if (melodic && (gn.target != 1u || !was_note)) {
             work.note[i] = notes[i] != 255 ? notes[i] : (uint8_t)fs_g.prm[track][G_PITCH];
             work.nv[i] = 0;                                  /* (CHORD: the SHAPE's chord on that root) */

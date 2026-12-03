@@ -34,13 +34,13 @@ int main(void)
     preset_refind();
     if (set.preset != 0 || eng.live != PRESET[0].eng || set.p[0] != PRESET[0].p[0]) { printf("FAIL gone -> 0 (%u)\n", set.preset); fail = 1; }
     /* 6: v2.7's lanes: HARP (v2.7 index 62 = 31 now), FM SWISSYNTH (33: its twin is gone, 0), a user slot (95 + 1), DX SWISSYNTH (94: gone, 0) */
-    fs_g.preset[0] = 63; fs_g.preset[1] = 34; fs_g.preset[2] = 97; pat[1].g.preset[0] = 95;
+    fs_g.preset[0] = 63; fs_g.preset[1] = 34; pat[1].g.preset[1] = 97; pat[1].g.preset[0] = 95;
     stamp("FM BELLS", 95); set.preset = (uint8_t)b;
     preset_refind();
-    if (fs_g.preset[0] != hp + 1 || fs_g.preset[1] != 1 || fs_g.preset[2] != NPRESET + 2u || pat[1].g.preset[0] != 1)
-        { printf("FAIL lanes %u %u %u %u\n", fs_g.preset[0], fs_g.preset[1], fs_g.preset[2], pat[1].g.preset[0]); fail = 1; }
+    if (fs_g.preset[0] != hp + 1 || fs_g.preset[1] != 1 || pat[1].g.preset[1] != NPRESET + 2u || pat[1].g.preset[0] != 1)
+        { printf("FAIL lanes %u %u %u %u\n", fs_g.preset[0], fs_g.preset[1], pat[1].g.preset[1], pat[1].g.preset[0]); fail = 1; }
     /* 7: a v2.8 save (64 presets): lanes keep their factory places, a user slot moves to after the new ones */
-    fs_g.preset[0] = (uint8_t)(hp + 1); fs_g.preset[1] = 64u + 3u; fs_g.preset[2] = 0;
+    fs_g.preset[0] = (uint8_t)(hp + 1); fs_g.preset[1] = 64u + 3u;
     stamp("FM BELLS", 64); set.preset = (uint8_t)b;
     preset_refind();
     if (fs_g.preset[0] != hp + 1 || fs_g.preset[1] != NPRESET + 3u) { printf("FAIL v2.8 lanes %u %u\n", fs_g.preset[0], fs_g.preset[1]); fail = 1; }

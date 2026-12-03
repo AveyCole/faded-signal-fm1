@@ -10,8 +10,8 @@
  *   PLAY       the groove on / off, from any page  OCT- OCT+  the octave      SAVE  save now (else 2 s after a change)
  *   SEQ        the GROOVE page (again: back): white keys the 16 steps, black keys 1-9 mute the tracks, ALGORITHM
  *              the track, PRESETS the kit, SEL the knobs' bank (PITCH DECAY COLOR SHAPE / VOL PAN SWING TEMPO),
- *              ARP clears the track; hold a step on HEX / CHORD: KNOB 1 its note, 2 its length, 3 back to SHAPE's chord
- *   REC        SEQ REC: what you play (a note: HEX, a chord: CHORD) goes into the groove, on the step heard
+ *              ARP clears the track; hold a step on SYNTH / CHORD: KNOB 1 its note, 2 its length, 3 back to SHAPE's chord
+ *   REC        SEQ REC: what you play (a note: SYNTH, a chord: CHORD) goes into the groove, on the step heard
  *   MIDI in    notes (chromatic), the pedal, the bend, the mod wheel; USB audio out
  *
  * The sound is fs_dsp.h: Faded Signal's synth in integers (the chip has no FPU). tests/host.c runs this on a computer:
@@ -228,6 +228,11 @@ static void mod_default(void)
     fs_mod.magic = MOD_MAGIC;
     memcpy(fs_mod.lfo, L, 4); memcpy(fs_mod.sc, S, 6);
 }
+static void mod_from_9(void)                    /* (3.10) a 9-track save's sidechain: FM's source / target to SYNTH's, the rest moved up */
+{
+    static const uint8_t SRC9[10] = {0, 1, 2, 3, 4, 5, 6, 7, 6, 8}, TGT9[8] = {0, 1, 2, 3, 2, 4, 5, 6};
+    fs_mod.sc[0] = SRC9[fs_mod.sc[0] % 10u]; fs_mod.sc[1] = TGT9[fs_mod.sc[1] % 8u];
+}
 static void mod_apply(void)                     /* (checked, then into the sound) */
 {
     uint32_t k;
@@ -271,14 +276,15 @@ static struct { uint32_t magic; uint8_t live, user[NUSER]; uint8_t glide, pad[2]
 static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
 /* (3.9) the filter's type (fs_dsp.h FS_FT_NAME): the keys' sound's, the user's 8, the synth lanes'. Kept after eng in
  * blob 4 (an older blob 4 is eng alone: then all LP 12, the filter there was before). Not in a song: it keeps eng's size */
-#define FILT_MAGIC 0x544C4946u                  /* "FILT" */
+#define FILT_MAGIC 0x384C4946u                  /* "FIL8": (3.10) two synth lanes (the same size as test build 4's: told apart by this) */
+#define FILT9_MAGIC 0x544C4946u                 /* "FILT": 3.9's (three lanes, then npre) and test build 4's (three, no npre) */
 static struct { uint32_t magic; uint8_t live, user[NUSER], lane[G_NSYN], npre; } filt = {FILT_MAGIC, 0, {0}, {0}, 0};   /* npre: the factory list's length
                                                    (eng.pad[2] was past eng's end: never kept, read as whatever followed) */
 static void filt_push(void)                     /* into the audio */
 {
     uint32_t h;
     fs_ftype[0] = filt.live % FS_NFT;
-    for (h = 0; h < G_NSYN && h < 3u; h++) fs_ftype[h + 1u] = filt.lane[h] % FS_NFT;
+    for (h = 0; h < G_NSYN; h++) fs_ftype[h + 1u] = filt.lane[h] % FS_NFT;
 }
 static void eng_blob_save(void)
 {
@@ -362,7 +368,7 @@ static char *preset_name(char *s, uint32_t i)
     if (is_user(i)) put_named(s, uname[i - NPRESET], "USER ", i - NPRESET + 1u); else put(s, PRESET[i % NPRESET].name);
     return s;
 }
-/* GROOVE, HEX or CHORD selected: PRESETS gives the track a sound of its own (fs_g.preset[h]: the preset + 1) */
+/* GROOVE, SYNTH or CHORD selected: PRESETS gives the track a sound of its own (fs_g.preset[h]: the preset + 1) */
 static void lane_sound(uint32_t h, uint32_t i)   /* synth lane h plays preset i */
 {
     uint32_t k;
@@ -503,7 +509,20 @@ static void set_check(void)
  * pat[]. A change waits for the pattern's end while playing (GROOVE's fifth knob set: PATTERN, CHAIN, REPEAT) */
 #define NPAT 4u
 typedef struct { fs_groove_t g; uint8_t lk[G_NT][G_NS][G_NLK]; uint8_t stx[sizeof fs_stx]; } pat_t;
-static pat_t pat[NPAT];
+/* (3.10) a pattern as v2.9 .. 3.9 kept it (9 tracks): an older one is read into pat[] in this layout, then narrowed in
+ * place (pat_narrow). It's longer than pat_t, so the bank has the difference spare after it (the last one's room) */
+typedef struct { fs_groove9_t g; uint8_t lk[G_NT9][G_NS][G_NLK]; uint8_t stx[sizeof(fs_stx9_t)]; } pat9_t;
+static struct { pat_t p[NPAT]; uint8_t spare[sizeof(pat9_t) - sizeof(pat_t)]; } pat_bank;
+#define pat pat_bank.p
+static void pat_narrow(pat_t *pp)                /* a pat9_t in place to pat_t: the FM lane dropped */
+{
+    uint8_t *b = (uint8_t *)pp;
+    const uint32_t lk9 = G_NT9 * G_NS * G_NLK, lk8 = sizeof pp->lk;
+    g_groove_narrow(&pp->g, (const fs_groove9_t *)(const void *)b);
+    g_narrow(b + sizeof(fs_groove_t), b + sizeof(fs_groove9_t), LK9_SEG, 1);
+    g_narrow(b + sizeof(fs_groove_t) + lk8, b + sizeof(fs_groove9_t) + lk9, STX9_SEG, 7);
+}
+#define PAT8_SIZE sizeof(pat9_t)                 /* (3.4 .. 3.9's: G_VER 8, 9 tracks) */
 /* (v2.9) a pattern as v2.8 saved it: its groove (7 tracks), locks, step settings; widened in place to pat_t */
 #define LK7_BYTES (G_NT7 * G_NS * G_NLK)
 #define PAT7_SIZE (sizeof(fs_groove_v3_t) + LK7_BYTES + STX7_SIZE)
@@ -523,54 +542,63 @@ static void pat_from7(pat_t *p)
     memcpy(&cv_g7, b, g7);
     g_groove_from_v3(&p->g, &cv_g7);
 }
-/* (3.2) a pattern as v3.1 saved it: its groove (G_VER 4), locks, step settings; shifted in place to pat_t */
-#define PAT4_SIZE (sizeof(fs_groove_v4_t) + G_NT * G_NS * G_NLK + sizeof fs_stx)
-static void pat_from4(pat_t *p, uint8_t space)
+/* (3.2) a pattern as v3.1 saved it: its groove (G_VER 4), locks, step settings; shifted in place to pat9_t, then narrowed */
+#define PAT4_SIZE (sizeof(fs_groove_v4_t) + G_NT9 * G_NS * G_NLK + sizeof(fs_stx9_t))
+static void pat_from4(pat_t *pp, uint8_t space)
 {
+    pat9_t *p = (pat9_t *)(void *)pp;
     uint8_t *b = (uint8_t *)p;
-    const uint32_t g4 = sizeof(fs_groove_v4_t), lk = G_NT * G_NS * G_NLK;
+    const uint32_t g4 = sizeof(fs_groove_v4_t), lk = G_NT9 * G_NS * G_NLK;
     const uint32_t olk = (uint32_t)(p->lk[0][0] - b), ostx = (uint32_t)(p->stx - b);
-    memmove(b + ostx, b + g4 + lk, sizeof fs_stx);   /* from the back: the step settings, then the locks */
+    memmove(b + ostx, b + g4 + lk, sizeof(fs_stx9_t));   /* from the back: the step settings, then the locks */
     memmove(b + olk, b + g4, lk);
     memcpy(&cv_g4, b, g4);
     g_groove_from_v4(&p->g, &cv_g4, space);
+    pat_narrow(pp);
 }
-/* (3.3) a pattern as 3.2 saved it: its groove (G_VER 5), locks, step settings; shifted in place to pat_t */
-#define PAT5_SIZE (sizeof(fs_groove_v5_t) + G_NT * G_NS * G_NLK + sizeof fs_stx)
-static void pat_from5(pat_t *p)
+/* (3.3) a pattern as 3.2 saved it: its groove (G_VER 5), locks, step settings; shifted in place to pat9_t, then narrowed */
+#define PAT5_SIZE (sizeof(fs_groove_v5_t) + G_NT9 * G_NS * G_NLK + sizeof(fs_stx9_t))
+static void pat_from5(pat_t *pp)
 {
+    pat9_t *p = (pat9_t *)(void *)pp;
     uint8_t *b = (uint8_t *)p;
-    const uint32_t g5 = sizeof(fs_groove_v5_t), lk = G_NT * G_NS * G_NLK;
+    const uint32_t g5 = sizeof(fs_groove_v5_t), lk = G_NT9 * G_NS * G_NLK;
     const uint32_t olk = (uint32_t)(p->lk[0][0] - b), ostx = (uint32_t)(p->stx - b);
-    memmove(b + ostx, b + g5 + lk, sizeof fs_stx);   /* from the back: the step settings, then the locks */
+    memmove(b + ostx, b + g5 + lk, sizeof(fs_stx9_t));   /* from the back: the step settings, then the locks */
     memmove(b + olk, b + g5, lk);
     memcpy(&cv_g5, b, g5);
     g_groove_from_v5(&p->g, &cv_g5);
+    pat_narrow(pp);
 }
-/* (3.4) a pattern as 3.3 saved it: its groove (G_VER 6), locks, step settings; shifted in place to pat_t */
-#define PAT6_SIZE (sizeof(fs_groove_v6_t) + G_NT * G_NS * G_NLK + sizeof fs_stx)
-static void pat_from6(pat_t *p)
+/* (3.4) a pattern as 3.3 saved it: its groove (G_VER 6), locks, step settings; shifted in place to pat9_t, then narrowed */
+#define PAT6_SIZE (sizeof(fs_groove_v6_t) + G_NT9 * G_NS * G_NLK + sizeof(fs_stx9_t))
+static void pat_from6(pat_t *pp)
 {
+    pat9_t *p = (pat9_t *)(void *)pp;
     uint8_t *b = (uint8_t *)p;
-    const uint32_t g6 = sizeof(fs_groove_v6_t), lk = G_NT * G_NS * G_NLK;
+    const uint32_t g6 = sizeof(fs_groove_v6_t), lk = G_NT9 * G_NS * G_NLK;
     const uint32_t olk = (uint32_t)(p->lk[0][0] - b), ostx = (uint32_t)(p->stx - b);
-    memmove(b + ostx, b + g6 + lk, sizeof fs_stx);   /* from the back: the step settings, then the locks */
+    memmove(b + ostx, b + g6 + lk, sizeof(fs_stx9_t));   /* from the back: the step settings, then the locks */
     memmove(b + olk, b + g6, lk);
     memcpy(&cv_g6, b, g6);
     g_groove_from_v6(&p->g, &cv_g6);
+    pat_narrow(pp);
 }
-/* (3.4) a pattern as 3.4 saved it: its groove (G_VER 7), locks, step settings; shifted in place to pat_t */
-#define PATV7_SIZE (sizeof(fs_groove_v7_t) + G_NT * G_NS * G_NLK + sizeof fs_stx)
-static void pat_fromv7(pat_t *p)
+/* (3.4) a pattern as 3.4 saved it: its groove (G_VER 7), locks, step settings; shifted in place to pat9_t, then narrowed */
+#define PATV7_SIZE (sizeof(fs_groove_v7_t) + G_NT9 * G_NS * G_NLK + sizeof(fs_stx9_t))
+static void pat_fromv7(pat_t *pp)
 {
+    pat9_t *p = (pat9_t *)(void *)pp;
     uint8_t *b = (uint8_t *)p;
-    const uint32_t g7 = sizeof(fs_groove_v7_t), lk = G_NT * G_NS * G_NLK;
+    const uint32_t g7 = sizeof(fs_groove_v7_t), lk = G_NT9 * G_NS * G_NLK;
     const uint32_t olk = (uint32_t)(p->lk[0][0] - b), ostx = (uint32_t)(p->stx - b);
-    memmove(b + ostx, b + g7 + lk, sizeof fs_stx);   /* from the back: the step settings, then the locks */
+    memmove(b + ostx, b + g7 + lk, sizeof(fs_stx9_t));   /* from the back: the step settings, then the locks */
     memmove(b + olk, b + g7, lk);
     memcpy(&cv_gv7, b, g7);
     g_groove_from_v7(&p->g, &cv_gv7);
+    pat_narrow(pp);
 }
+static void pat_from8(pat_t *pp) { pat_narrow(pp); }   /* (3.10) a pattern as 3.4 .. 3.9 saved it (G_VER 8) */
 static volatile uint8_t pat_cur, pat_used = 1u, pat_chain, pat_rep = 1u, pat_loops, pat_lock, pat_moved;
 static volatile int8_t pat_next = -1;
 static uint8_t pat_dirty;
@@ -673,6 +701,7 @@ static int uk_run(void)                          /* until the targets are full: 
 #define PB6_MAGIC 0x36505346u                   /* "FSP6": (3.3) 9 tracks, WARP / sends / GLIDE / HUMANIZE */
 #define PB7_MAGIC 0x37505346u                   /* "FSP7": (3.4) 9 tracks, WARP / sends / GLIDE / HUMANIZE / per-pattern TEMPO */
 #define PB8_MAGIC 0x38505346u                   /* "FSP8": (3.4) 9 tracks, WARP / sends / GLIDE / HUMANIZE / per-pattern TEMPO / PAGE LENGTH */
+#define PBA_MAGIC 0x41505346u                   /* "FSPA": (3.10) 8 tracks, the FM lane gone */
 typedef struct { uint8_t cur, used, chain, rep; } pat_hdr_t;
 static uint8_t pb_buf[SECTOR_MAX] __attribute__((section(".pool")));
 static uint32_t pb_n, pb_part;
@@ -691,7 +720,7 @@ static void pb_sink(uint8_t b)
 static int pat_bank_save(void)
 {
     pat_hdr_t h = {pat_cur, pat_used, pat_chain, pat_rep};
-    uint32_t i, m = PB8_MAGIC;
+    uint32_t i, m = PBA_MAGIC;
     memcpy(pb_buf, &m, 4); pb_buf[4] = 1; pb_buf[5] = pb_buf[6] = pb_buf[7] = 0;
     pb_n = 8; pb_part = 0; pb_bad = 0; pk_sink = pb_sink; pk_nl = pk_nz = 0;
     pk_bytes(&h, sizeof h); pk_end();
@@ -716,7 +745,7 @@ static void pat_bank_load(void)                  /* at power-on, after the groov
     pat_cur = 0; pat_used = 1; pat_chain = 0; pat_rep = 1; pat_next = -1;
     if (blob_load(6, pb_buf, SECTOR_MAX)) goto done;
     memcpy(&m, pb_buf, 4);
-    if ((m != PB_MAGIC && m != PB9_MAGIC && m != PB5_MAGIC && m != PB6_MAGIC && m != PB7_MAGIC && m != PB8_MAGIC) || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
+    if ((m != PB_MAGIC && m != PB9_MAGIC && m != PB5_MAGIC && m != PB6_MAGIC && m != PB7_MAGIC && m != PB8_MAGIC && m != PBA_MAGIC) || pb_buf[4] < 1u || pb_buf[4] > 2u) goto done;
     pr_parts = pb_buf[4]; pr_part = 0; pr_n = 8; uk_src = pb_src;
     d[0] = (uint8_t *)&h; len[0] = sizeof h; uk_to(d, len, 1);
     if (uk_run() || h.cur >= NPAT || !(h.used >> h.cur & 1u) || h.chain >= NPAT || h.rep < 1u || h.rep > 8u) goto done;
@@ -749,6 +778,12 @@ static void pat_bank_load(void)                  /* at power-on, after the groov
             d[0] = (uint8_t *)&pat[i]; len[0] = PATV7_SIZE; uk_to(d, len, 1);
             if (uk_run()) goto done;
             pat_fromv7(&pat[i]);
+        }
+    } else if (m == PB8_MAGIC) {                 /* (3.4 .. 3.9's: each pattern read as it was, then narrowed) */
+        for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) {
+            d[0] = (uint8_t *)&pat[i]; len[0] = PAT8_SIZE; uk_to(d, len, 1);
+            if (uk_run()) goto done;
+            pat_from8(&pat[i]);
         }
     } else {
         for (i = 0; i < NPAT; i++) if (i != h.cur && (h.used >> i & 1u)) { d[n] = (uint8_t *)&pat[i]; len[n++] = sizeof pat[i]; }
@@ -796,9 +831,18 @@ static void set_load(void)
     set_check();
     {   /* (3.9) blob 4: eng then filt; an older one is eng alone */
         static uint8_t b4[sizeof eng + sizeof filt];
-        if (!blob_load(4, b4, sizeof b4)) { memcpy(&eng, b4, sizeof eng); memcpy(&filt, b4 + sizeof eng, sizeof filt); }
-        else if (!blob_load(4, b4, sizeof eng + 16u)) { memcpy(&eng, b4, sizeof eng); memcpy(&filt, b4 + sizeof eng, 16u); filt.npre = 0; }   /* (test build 4's) */
-        else if (blob_load(4, &eng, sizeof eng)) eng.magic = 0;
+        static uint8_t b9[sizeof eng + 20u];
+        const uint8_t *f9 = b9 + sizeof eng;     /* (3.9's / test build 4's: magic live user[NUSER] lane[3] (npre)) */
+        uint32_t m9 = 0, n9 = 0;
+        if (!blob_load(4, b4, sizeof b4) && (memcpy(&m9, b4 + sizeof eng, 4), m9 == FILT_MAGIC)) { memcpy(&eng, b4, sizeof eng); memcpy(&filt, b4 + sizeof eng, sizeof filt); n9 = 3; }
+        else if (!blob_load(4, b9, sizeof b9)) n9 = 1;                 /* (3.9's: npre after the lanes) */
+        else if (!blob_load(4, b9, sizeof eng + 16u)) n9 = 2;          /* (test build 4's: none) */
+        if (n9 == 1u || n9 == 2u) {              /* (3.10: the FM lane's filter dropped) */
+            memcpy(&eng, b9, sizeof eng); memcpy(&m9, f9, 4);
+            filt.magic = m9 == FILT9_MAGIC ? FILT_MAGIC : 0u; filt.live = f9[4]; memcpy(filt.user, f9 + 5, NUSER);
+            memcpy(filt.lane, f9 + 5 + NUSER, G_NSYN); filt.npre = n9 == 1u ? f9[5 + NUSER + 3] : 0u;
+        }
+        if (!n9 && blob_load(4, &eng, sizeof eng)) eng.magic = 0;
         if (filt.magic != FILT_MAGIC) { memset(&filt, 0, sizeof filt); filt.magic = FILT_MAGIC; }
     }
     if (eng.magic != ENG_MAGIC) {                /* the engines: blob 4 (none yet: all ANALOG) */
@@ -808,13 +852,15 @@ static void set_load(void)
     }
     eng.glide = 0;   /* (3.5.4) the keys' GLIDE is off on boot, whatever the blob holds: it comes on only when the knob turns it on */
     fs_keys_glide = eng.glide;               /* (3.2) the keys' GLIDE, into the audio */
-    /* the groove: blob 0 ((3.2) v3.1's: 9 tracks, v2.0 .. v2.8's: 7 tracks, v1.9's: 6, converted) */
+    /* the groove: blob 0 ((3.10) v2.9 .. 3.9's: 9 tracks, v2.0 .. v2.8's: 7 tracks, v1.9's: 6, converted) */
     if (blob_load(0, &fs_g, sizeof fs_g) || fs_g.ver != G_VER) {
         static fs_groove_v2_t og;
-        if (!blob_load(0, &cv_gv7, sizeof cv_gv7) && cv_gv7.ver == 7u) g_groove_from_v7(&fs_g, &cv_gv7);
-        else if (!blob_load(0, &cv_g6, sizeof cv_g6) && cv_g6.ver == 6u) g_groove_from_v6(&fs_g, &cv_g6);
-        else if (!blob_load(0, &cv_g5, sizeof cv_g5) && cv_g5.ver == 5u) g_groove_from_v5(&fs_g, &cv_g5);
-        else if (!blob_load(0, &cv_g4, sizeof cv_g4) && cv_g4.ver == 4u) g_groove_from_v4(&fs_g, &cv_g4, set.p[P_SPACE]);
+        fs_groove9_t *g9 = &((pat9_t *)(void *)pat)->g;   /* (3.10) a 9-track one on its way in: the bank's room (not loaded yet) */
+        if (!blob_load(0, g9, sizeof *g9) && g9->ver == 8u) g_groove_narrow(&fs_g, g9);
+        else if (!blob_load(0, &cv_gv7, sizeof cv_gv7) && cv_gv7.ver == 7u) { g_groove_from_v7(g9, &cv_gv7); g_groove_narrow(&fs_g, g9); }
+        else if (!blob_load(0, &cv_g6, sizeof cv_g6) && cv_g6.ver == 6u) { g_groove_from_v6(g9, &cv_g6); g_groove_narrow(&fs_g, g9); }
+        else if (!blob_load(0, &cv_g5, sizeof cv_g5) && cv_g5.ver == 5u) { g_groove_from_v5(g9, &cv_g5); g_groove_narrow(&fs_g, g9); }
+        else if (!blob_load(0, &cv_g4, sizeof cv_g4) && cv_g4.ver == 4u) { g_groove_from_v4(g9, &cv_g4, set.p[P_SPACE]); g_groove_narrow(&fs_g, g9); }
         else if (!blob_load(0, &cv_g7, sizeof cv_g7) && cv_g7.ver == 3u) { g_groove_from_v3(&fs_g, &cv_g7); g_sends_default(&fs_g, set.p[P_SPACE]); }
         else if (!blob_load(0, &og, sizeof og) && og.ver == 2u) { fs_groove_from_v2(&og); g_sends_default(&fs_g, set.p[P_SPACE]); }
         else { fs_groove_default(); g_sends_default(&fs_g, set.p[P_SPACE]); }
@@ -824,7 +870,10 @@ static void set_load(void)
     if (blob_load(2, &fs_lkf, sizeof fs_lkf) || fs_lkf.magic != FS_LK_MAGIC) {   /* the locks: blob 2 (older: widened) */
         const uint32_t LK6 = 4u + 6u * G_NS * G_NLK, R = G_NS * G_NLK;
         uint8_t *b = &fs_lk[0][0][0];
-        if (!blob_load(2, &fs_lkf, LKF7_SIZE) && fs_lkf.magic == FS_LK_MAGIC) { memset(b + G_NT7 * R, 0, sizeof fs_lk - G_NT7 * R); g_lk_widen(b); }
+        uint8_t *b9 = (uint8_t *)pat;           /* (3.10) v2.9 .. 3.9's (9 tracks): read into the bank's room, narrowed */
+        uint32_t m9 = 0;
+        if (!blob_load(2, b9, LKF9_SIZE) && (memcpy(&m9, b9, 4), m9 == FS_LK_MAGIC)) { fs_lkf.magic = FS_LK_MAGIC; g_narrow(b, b9 + 4, LK9_SEG, 1); }
+        else if (!blob_load(2, &fs_lkf, LKF7_SIZE) && fs_lkf.magic == FS_LK_MAGIC) { memset(b + G_NT7 * R, 0, sizeof fs_lk - G_NT7 * R); g_lk_widen(b); }
         else if (!blob_load(2, &fs_lkf, LK6) && fs_lkf.magic == FS_LK_MAGIC) {   /* (v1.9's: 6 tracks, HEX CHORD to 6 7) */
             memset(b + 6u * R, 0, sizeof fs_lk - 6u * R);
             memmove(b + 6u * R, b + 4u * R, 2u * R); memset(b + 4u * R, 0, 2u * R);
@@ -840,20 +889,30 @@ static void set_load(void)
         memset(b3, 0, sizeof b3);
         mod_default();
         if (!blob_load(3, b3, sizeof b3)) {
-            memcpy(&fs_lane, b3, sizeof fs_lane); memcpy(&fs_midi, b3 + sizeof fs_lane, sizeof fs_midi);
-            memcpy(&fs_mod, b3 + sizeof fs_lane + sizeof fs_midi, sizeof fs_mod);
+            memcpy(&mg, b3, 4);
+            if (mg == FS_LANE_MAGIC) {           /* (3.10) v2.9 .. 3.9's: 9 tracks (the same size), narrowed */
+                fs_midi9_t m9;
+                g_lane_from_9((const fs_lane9_t *)(const void *)b3);
+                memcpy(&m9, b3 + sizeof fs_lane, sizeof m9);
+                if (m9.magic == FS_MIDI9_MAGIC) g_midi_from_9(&m9);
+                memcpy(&fs_mod, b3 + sizeof fs_lane + sizeof fs_midi, sizeof fs_mod);
+                mod_from_9();
+            } else {
+                memcpy(&fs_lane, b3, sizeof fs_lane); memcpy(&fs_midi, b3 + sizeof fs_lane, sizeof fs_midi);
+                memcpy(&fs_mod, b3 + sizeof fs_lane + sizeof fs_midi, sizeof fs_mod);
+            }
             ok = 1;
         } else if (!blob_load(3, b3, L7 + M7 + sizeof fs_mod) || !blob_load(3, b3, L7 + M7)) {   /* (v2.9's tests, v2.7, v2.8) */
             memcpy(&l7, b3, L7); memcpy(&m7, b3 + L7, M7);
             g_lane_from_v3(&l7); g_midi_from_v3(&m7);
             memcpy(&mg, b3 + L7 + M7, 4);
-            if (mg == MOD_MAGIC) memcpy(&fs_mod, b3 + L7 + M7, sizeof fs_mod);
+            if (mg == MOD_MAGIC) { memcpy(&fs_mod, b3 + L7 + M7, sizeof fs_mod); mod_from_9(); }
             ok = l7.magic == FS_LANE_MAGIC;
         } else if (!blob_load(3, &l7, L7) && l7.magic == FS_LANE_MAGIC) { g_lane_from_v3(&l7); ok = 1; }   /* (v2.0 .. v2.6) */
-        if (!ok || fs_lane.magic != FS_LANE_MAGIC) {
+        if (!ok || fs_lane.magic != FS_LANE8_MAGIC) {
             fs_lane_v2_t ol;
-            uint32_t i; fs_lane.magic = FS_LANE_MAGIC; for (i = 0; i < G_NT; i++) fs_lane.spd[i] = 1;
-            fs_lane.eng[0] = fs_lane.eng[1] = 0; fs_lane.eng[2] = 1;
+            uint32_t i; fs_lane.magic = FS_LANE8_MAGIC; for (i = 0; i < G_NT; i++) fs_lane.spd[i] = 1;
+            fs_lane.eng[0] = fs_lane.eng[1] = 0;
             if (!blob_load(3, &ol, sizeof ol) && ol.magic == FS_LANE_MAGIC) {   /* (v1.9's: 6 lanes) */
                 for (i = 0; i < 6u; i++) fs_lane.spd[g_t7(i)] = ol.spd[i];
                 fs_lane.eng[0] = ol.eng[0]; fs_lane.eng[1] = ol.eng[1];
@@ -862,13 +921,12 @@ static void set_load(void)
         if (fs_midi.magic != FS_MIDI_MAGIC) { memset(&fs_midi, 0, sizeof fs_midi); fs_midi.magic = FS_MIDI_MAGIC; memcpy(fs_midi.note, FS_MIDI_DN, G_ND); }
     }
     fs_midi_check();
-    if (!(fs_g.snd_ok >> 2 & 1u)) {              /* the FM lane, never given a sound: EINSTOF PIANO */
-        uint32_t i;
-        for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == 1u) { lane_sound(2, i); break; }   /* (the first FM one: FM BELLS) */
-    }
     { uint32_t i; for (i = 0; i < G_NT; i++) if (fs_lane.spd[i] >= G_NSPD) fs_lane.spd[i] = 1; }
     if (blob_load(5, &fs_stx, sizeof fs_stx) || fs_stx.magic != FS_ST_MAGIC) {   /* the step settings: blob 5 (v2.8's: widened) */
-        if (!blob_load(5, &fs_stx, STX7_SIZE) && fs_stx.magic == FS_ST_MAGIC) g_stx_widen((uint8_t *)&fs_stx);
+        uint8_t *b9 = (uint8_t *)pat;           /* (3.10) v2.9 .. 3.9's (9 tracks): read into the bank's room, narrowed */
+        uint32_t m9 = 0;
+        if (!blob_load(5, b9, sizeof(fs_stx9_t)) && (memcpy(&m9, b9, 4), m9 == FS_ST_MAGIC)) g_narrow((uint8_t *)&fs_stx, b9, STX9_SEG, 7);
+        else if (!blob_load(5, &fs_stx, STX7_SIZE) && fs_stx.magic == FS_ST_MAGIC) g_stx_widen((uint8_t *)&fs_stx);
         else fs_stx_clear();
     }
     fs_stx_check();
@@ -1066,8 +1124,8 @@ static void draw_name(uint32_t page)
     const char *n = is_user(set.preset) ? s : PRESET[set.preset].name;
     if (is_user(set.preset)) put_named(s, uname[set.preset - NPRESET], "USER ", set.preset - NPRESET + 1u);
     if (toast_t) n = toast;
-    else if (page == PG_GROOVE && g_track >= M_HEX) {   /* HEX / CHORD: the sound the track plays */
-        uint32_t h = g_track - M_HEX;
+    else if (page == PG_GROOVE && g_track >= M_SYN) {   /* SYNTH / CHORD: the sound the track plays */
+        uint32_t h = g_track - M_SYN;
         char *p = put(s, G_TNAME[g_track]); p = put(p, "  ");
         if (fs_g.preset[h]) preset_name(p, fs_g.preset[h] - 1u); else put(p, fs_g.snd_ok >> h & 1u ? "RECORDED" : "MAIN SOUND");
         n = s;
@@ -1333,9 +1391,9 @@ static void draw_scope(uint32_t run, int32_t step)
     cv_blit(0, 178);
 }
 
-/* ---- SEQ REC (the 3DS app's): notes struck within 80 ms are one take; let go, a note goes to HEX, two or more to
+/* ---- SEQ REC (the 3DS app's): notes struck within 80 ms are one take; let go, a note goes to SYNTH, two or more to
  * CHORD as the chord played, on the step heard, as long as they were held. The track keeps the sound it was recorded
- * with (fs_g.snd): the keys' sound may change after, and HEX and CHORD may each have their own */
+ * with (fs_g.snd): the keys' sound may change after, and SYNTH and CHORD may each have their own */
 #define JOIN_MS 80u
 static uint32_t rec_arm, g_dirty;
 static void scramble_track(void)                 /* the current groove track's six, fresh values once */
@@ -1360,8 +1418,8 @@ static void take_commit(void)
         for (j = i; j && take.note[j - 1u] > take.note[j]; j--) {
             uint8_t x = take.note[j]; take.note[j] = take.note[j - 1u]; take.note[j - 1u] = x;
         }
-    t = n == 1u ? (g_track == M_FM ? M_FM : M_HEX) : M_CHORD;   /* (one note: the FM lane when it's the one selected) */
-    h = t - M_HEX;
+    t = n == 1u ? M_SYN : M_CHORD;
+    h = t - M_SYN;
     {                                            /* the step heard, in the lane's own steps (its speed) */
         uint32_t d = g_div(t), st = take.q / d, pos = ((take.q % d) * 1024u + take.qf) / d;
         take.early = pos >= 512u;                /* nearer the lane's next step than this one */
@@ -1446,11 +1504,11 @@ static void rec_off(uint32_t note)
 }
 
 /* ---- the GROOVE page: the six tracks' steps (a page of 16), the playhead, the track's four (or the held step's) */
-static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "HEX", "CHD", "FM"};
+static const char *const G_TNAME[G_NT] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "SYN", "CHD"};
 static const char *const G_PNAME[6][4] = {{"PITCH", "DECAY", "COLOR", "SHAPE"}, {"VOL", "PAN", "PAGES", "TEMPO"}, {"CHANCE", "VELO", "NUDGE", "RATCH"},
                                           {"SPEED", "LENGTH", "WARP", "MIDI"}, {"PATTERN", "CHAIN", "REPEAT", ""}, {"PLEN", "", "", ""}};   /* (3.4) bank 5: the page's length in steps */
 static uint32_t g_track = M_KICK, g_bank, g_view;
-static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (HEX / CHORD: note, length) */
+static int32_t g_held = -1;                      /* a step key held: its p-locks on the knobs (SYNTH / CHORD: note, length) */
 static uint32_t g_was_on, g_turned;
 static uint32_t save_down, save_t;             /* SAVE pressed: a tap saves, held 0.6 s opens SONGS */
 static uint32_t arp_hold, arp_hold_t;           /* ARP pressed on the GROOVE page: clears the track if held 0.7 s */              /* ... it was on when pressed; a knob turned while it was held */
@@ -1496,9 +1554,9 @@ static void draw_gparams(void)
     for (c = 0; c < 4u; c++) {
         const char *name = G_PNAME[g_bank][c];
         s[0] = 0;
-        if (g_held >= 0 && g_bank == 0u) {       /* the held step: its p-locks (HEX / CHORD: note, length first) */
+        if (g_held >= 0 && g_bank == 0u) {       /* the held step: its p-locks (SYNTH / CHORD: note, length first) */
             uint32_t hs = (uint32_t)g_held;
-            if (g_track >= M_HEX && c < 2u) {
+            if (g_track >= M_SYN && c < 2u) {
                 name = c ? "LENGTH" : "NOTE";
                 if (c == 0u) { v = (uint32_t)fs_step_note(g_track, hs); note_name(s, v); }
                 else { v = fs_step_len(g_track, hs); put_u(s, v); v = v * 127u / G_NS; }
@@ -1514,7 +1572,7 @@ static void draw_gparams(void)
             }
         } else if (g_bank == 0u) {
             v = fs_g.prm[g_track][c];
-            if (c == 0u && g_track >= M_HEX) note_name(s, v); else put_u(s, v);
+            if (c == 0u && g_track >= M_SYN) note_name(s, v); else put_u(s, v);
         } else if (g_bank == 2u) {               /* the held step's CHANCE VELO NUDGE RATCH */
             if (g_held < 0 && c) { put(s, "-"); v = 0; }
             else {
@@ -1530,7 +1588,7 @@ static void draw_gparams(void)
             if (c == 0u) { s[0] = (char)('A' + pat_cur); s[1] = 0; if (pat_next >= 0) { s[1] = '>'; s[2] = (char)('A' + pat_next); s[3] = 0; } v = pat_cur * 127u / (NPAT - 1u); }
             else if (c == 1u) { put(s, CH[pat_chain]); v = pat_chain * 127u / (NPAT - 1u); }
             else if (c == 2u) { put(put_u(s, pat_rep), "X"); v = pat_rep * 127u / 8u; }
-            else if (c == 3u && g_track >= M_HEX) { name = "GLIDE"; if (fs_g.glide[g_track - M_HEX]) put_u(s, fs_g.glide[g_track - M_HEX]); else put(s, "OFF"); v = fs_g.glide[g_track - M_HEX]; }
+            else if (c == 3u && g_track >= M_SYN) { name = "GLIDE"; if (fs_g.glide[g_track - M_SYN]) put_u(s, fs_g.glide[g_track - M_SYN]); else put(s, "OFF"); v = fs_g.glide[g_track - M_SYN]; }
             else if (c == 3u) { name = "NOTE"; put_u(s, fs_midi.note[g_track]); v = fs_midi.note[g_track]; }
             else continue;
         } else if (g_bank == 3u && c == 1u) {    /* (v2.9) the lane's own length, in its steps */
@@ -1785,8 +1843,8 @@ static uint32_t mix_bank, mix_page;                 /* (3.2) mix_page: 0 LEVEL, 
 /* eleven faders: the nine tracks' volumes, the keys' level, the swing; the knobs turn four at a time (SEL: the next four) */
 #define MIX_N (G_NT + 2u)                       /* (v2.9) eleven */
 #define MIX_BANKS 3u
-static const char *const MIX_NAME[MIX_N] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "HEX", "CHD", "FM", "LIV", "SWG"};
-static const char *const MIX_LONG[MIX_N] = {"KICK", "SNARE", "METAL", "PERC", "DR5", "DR6", "HEX", "CHORD", "FM", "LIVE KEYS", "SWING"};
+static const char *const MIX_NAME[MIX_N] = {"KCK", "SNR", "MTL", "PRC", "DR5", "DR6", "SYN", "CHD", "LIV", "SWG"};
+static const char *const MIX_LONG[MIX_N] = {"KICK", "SNARE", "METAL", "PERC", "DR5", "DR6", "SYNTH", "CHORD", "LIVE KEYS", "SWING"};
 static uint32_t mix_get(uint32_t i)
 {
     if (mix_page == 1u) {               /* (3.2) DELAY sends (the keys: SPACE; SWING: none) */
@@ -1920,6 +1978,7 @@ static void splash(void)
 #define SONG2_MAGIC 0x32474E53u                 /* "SNG2": v2.5's (one pattern) */
 #define SONG3_MAGIC 0x33474E53u                 /* "SNG3": (v2.6) packed, the patterns */
 #define SONG4_MAGIC 0x34474E53u                 /* "SNG4": (v2.9) the same, 9 tracks */
+#define SONG5_MAGIC 0x35474E53u                 /* "SNG5": (3.10) the same, 8 tracks (the FM lane gone) */
 #define NSONG 8u
 typedef struct {                                /* (v2.4, v2.5: 7 tracks) */
     uint32_t magic;
@@ -1929,13 +1988,15 @@ typedef struct {                                /* (v2.4, v2.5: 7 tracks) */
 } song1_t;
 typedef struct { song1_t a; uint8_t stx[STX7_SIZE]; } song2_t;
 typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof(fs_lane_v3_t)]; pat_hdr_t p; } song3_hdr_t;   /* (v2.6 .. v2.8) */
-typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane]; pat_hdr_t p; } song4_hdr_t;
+typedef struct { uint8_t setb[sizeof set], engb[sizeof eng], laneb[sizeof fs_lane]; pat_hdr_t p; } song4_hdr_t;   /* (SNG4's lanes: a fs_lane9_t, the same size) */
+typedef char song4_lane_chk[sizeof(fs_lane9_t) == sizeof fs_lane ? 1 : -1];
 static uint32_t song_sel, song_used, song_back;
-static int song_read(uint32_t i)                 /* 4, 3, 2, 1: the song's kind; 0 none (only its header and crc read) */
+static int song_read(uint32_t i)                 /* 5, 4, 3, 2, 1: the song's kind; 0 none (only its header and crc read) */
 {
     int32_t n = slot_rlen(i);
     uint32_t m = 0;
     if (n < 4 || slot_rget(i, 0, &m, 4)) return 0;
+    if (m == SONG5_MAGIC) return 5;
     if (m == SONG4_MAGIC) return 4;
     if (m == SONG3_MAGIC) return 3;
     if (m == SONG2_MAGIC && n == (int32_t)sizeof(song2_t)) return 2;
@@ -1955,7 +2016,7 @@ static void ss_sink(uint8_t b) { if (ss_n == sizeof ss_buf) { if (slot_wput(ss_b
 static int song_save(uint32_t i)
 {
     song4_hdr_t h;
-    uint32_t k, m = SONG4_MAGIC;
+    uint32_t k, m = SONG5_MAGIC;
     eng_stamp();
     memcpy(h.setb, &set, sizeof set); memcpy(h.engb, &eng, sizeof eng); memcpy(h.laneb, &fs_lane, sizeof fs_lane);
     h.p.cur = pat_cur; h.p.used = pat_used; h.p.chain = pat_chain; h.p.rep = pat_rep;
@@ -2047,21 +2108,22 @@ static int sr_src(void)
             }
             sr_off = save_pos; ss_n = 0; sr_n = 0;   /* (back to the first pattern's part) */
             if (vb == G_VER) psz = sizeof pat[0];
+            else if (vb == 8u) psz = PAT8_SIZE;
             else if (vb == 7u) psz = PATV7_SIZE;
             else if (vb == 6u) psz = PAT6_SIZE;
             else if (vb == 5u) psz = PAT5_SIZE;
             else if (vb == 4u) psz = PAT4_SIZE;
-            else { pat_lock = 0; return -4; }   /* (diag) the first pattern's version byte is not 4, 5, 6, 7 or 8 */
+            else { pat_lock = 0; return -4; }   /* (diag) the first pattern's version byte is not 4 .. 9 */
             {   /* (3.5.4) the pattern's size is whatever the version says — unless the version's size is
              * wrong for this song (a 3.2/3.3 save whose layout the reconstruction miscounted by a byte).
              * So try the version's size first, then every other version's size, and keep the one that
              * unpacks the first pattern cleanly; a wrong size cannot unpack cleanly (it overflows the
              * target or runs the stream out), so the size that works is the song's real one. */
-                static const uint32_t try_sz[5] = { PAT4_SIZE, PAT5_SIZE, PAT6_SIZE, PATV7_SIZE, sizeof pat[0] };
-                uint32_t first = NPAT, cand[6], nc = 0, ci;
+                static const uint32_t try_sz[6] = { PAT4_SIZE, PAT5_SIZE, PAT6_SIZE, PATV7_SIZE, PAT8_SIZE, sizeof pat[0] };
+                uint32_t first = NPAT, cand[7], nc = 0, ci;
                 for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) { first = k; break; }
                 cand[nc++] = psz;
-                for (ci = 0; ci < 5u; ci++) if (try_sz[ci] != psz) cand[nc++] = try_sz[ci];
+                for (ci = 0; ci < 6u; ci++) if (try_sz[ci] != psz) cand[nc++] = try_sz[ci];
                 psz = 0;
                 for (ci = 0; ci < nc; ci++) {
                     sr_off = save_pos; ss_n = 0; sr_n = 0;
@@ -2074,7 +2136,8 @@ static int sr_src(void)
             for (k = 0; k < NPAT; k++) if (h.p.used >> k & 1u) {
                 d[0] = (uint8_t *)&pat[k]; len[0] = psz; uk_to(d, len, 1);
                 if (uk_run()) { pat_lock = 0; return -5; }   /* (diag) a pattern's RLE unpack failed */
-                if (vb == 7u) pat_fromv7(&pat[k]);
+                if (vb == 8u) pat_from8(&pat[k]);
+                else if (vb == 7u) pat_fromv7(&pat[k]);
                 else if (vb == 6u) pat_from6(&pat[k]);
                 else if (vb == 5u) pat_from5(&pat[k]);
                 else if (vb == 4u) pat_from4(&pat[k], set.p[P_SPACE]);
@@ -2099,7 +2162,9 @@ static int sr_src(void)
         return 0;
     }    fm1_irq_off();
     memcpy(&set, h.setb, sizeof set); memcpy(&eng, h.engb, sizeof eng);
-    if (v == 3) g_lane_from_v3(&l7); else memcpy(&fs_lane, h.laneb, sizeof fs_lane);
+    if (v == 3) g_lane_from_v3(&l7);
+    else if (v == 4) { fs_lane9_t l9; memcpy(&l9, h.laneb, sizeof l9); g_lane_from_9(&l9); }   /* (3.10: SNG4's 9 lanes) */
+    else memcpy(&fs_lane, h.laneb, sizeof fs_lane);
     pat_cur = h.p.cur; pat_used = h.p.used; pat_chain = h.p.chain; pat_rep = h.p.rep; pat_next = -1; pat_loops = 0;
     pat_fetch(pat_cur);
     fs_stx_check();
@@ -2211,11 +2276,11 @@ static void g_page_dup(uint32_t pg)
         }
     }
     for (t = 0; t < G_NSYN; t++) {
-        uint32_t pl = g_plen(M_HEX + t), d = pg * pl, o = d - pl;   /* (the synth lanes: their own page lengths) */
+        uint32_t pl = g_plen(M_SYN + t), d = pg * pl, o = d - pl;   /* (the synth lanes: their own page lengths) */
         for (s = 0; s < pl; s++) { fs_g.note[t][d + s] = fs_g.note[t][o + s]; fs_g.len[t][d + s] = fs_g.len[t][o + s]; }
     }
     {
-        uint32_t pl = g_plen(M_HEX), d = pg * pl, o = d - pl;   /* (the chord's notes: the CHORD lane's length) */
+        uint32_t pl = g_plen(M_CHORD), d = pg * pl, o = d - pl;   /* (the chord's notes: the CHORD lane's length) */
         for (s = 0; s < pl; s++) {
             fs_g.nv[d + s] = fs_g.nv[o + s];
             for (k = 0; k < G_CHORD_MAX; k++) fs_g.iv[d + s][k] = fs_g.iv[o + s][k];
@@ -2479,7 +2544,7 @@ static void app_main(void)
         }
         if ((e = fm1_enc_take(ENC_PRESETS)) != 0) {
             if (page == PG_SONG) song_sel = (uint32_t)clampi((int32_t)song_sel + e, 0, NSONG - 1);
-            else if (page == PG_GROOVE && g_track >= M_HEX) { track_preset(g_track - M_HEX, e); g_dirty = 1; }
+            else if (page == PG_GROOVE && g_track >= M_SYN) { track_preset(g_track - M_SYN, e); g_dirty = 1; }
             else if (page == PG_GROOVE) {
                 fs_groove_kit(g_kit_step(fs_g.kit, e));
                 say("KIT  ", g_kit_name(fs_g.kit));
@@ -2509,11 +2574,11 @@ static void app_main(void)
                 continue;
             }
             if (page == PG_GROOVE) {
-                if (g_held >= 0 && g_bank == 0u) {   /* the held step's p-locks (HEX / CHORD: note, length first) */
+                if (g_held >= 0 && g_bank == 0u) {   /* the held step's p-locks (SYNTH / CHORD: note, length first) */
                     uint32_t s = (uint32_t)g_held, lk = k;
                     g_turned = 1;
-                    if (g_track >= M_HEX && k < 2u) {
-                        uint32_t h = g_track - M_HEX;
+                    if (g_track >= M_SYN && k < 2u) {
+                        uint32_t h = g_track - M_SYN;
                         if (k == 0u) fs_g.note[h][s] = (uint8_t)clampi((int32_t)fs_step_note(g_track, s) + e, 24, 108);
                         else fs_g.len[h][s] = (uint8_t)clampi((int32_t)fs_step_len(g_track, s) + e, 1, G_NS);
                     } else {
@@ -2524,7 +2589,7 @@ static void app_main(void)
                     }
                 } else if (g_bank == 0u) {
                     uint8_t *p = &fs_g.prm[g_track][k];
-                    *p = (uint8_t)clampi((int32_t)*p + (k == 0u && g_track >= M_HEX ? e : e * 2), 0, 127);
+                    *p = (uint8_t)clampi((int32_t)*p + (k == 0u && g_track >= M_SYN ? e : e * 2), 0, 127);
                 } else if (g_bank == 2u) {       /* the held step's CHANCE VELO NUDGE RATCH */
                     uint32_t s;
                     if (k == 0u) {             /* CHANCE (the knob: 100 %, 99 .. 1 %, then 1:2 .. 8:8): the held step's, else the lane's */
@@ -2546,7 +2611,7 @@ static void app_main(void)
                     if (k == 0u) pat_pick((uint32_t)clampi((pat_next >= 0 ? pat_next : (int32_t)pat_cur) + e, 0, NPAT - 1));
                     else if (k == 1u) pat_chain = (uint8_t)clampi((int32_t)pat_chain + e, 0, NPAT - 1);
                     else if (k == 2u) pat_rep = (uint8_t)clampi((int32_t)pat_rep + e, 1, 8);
-                    else if (k == 3u && g_track >= M_HEX) fs_g.glide[g_track - M_HEX] = (uint8_t)clampi((int32_t)fs_g.glide[g_track - M_HEX] + e, 0, 127);   /* (3.2) GLIDE */
+                    else if (k == 3u && g_track >= M_SYN) fs_g.glide[g_track - M_SYN] = (uint8_t)clampi((int32_t)fs_g.glide[g_track - M_SYN] + e, 0, 127);   /* (3.2) GLIDE */
                     else if (k == 3u) fs_midi.note[g_track] = (uint8_t)clampi((int32_t)fs_midi.note[g_track] + e, 0, 127);   /* (3.2) a drum's MIDI note (moved from SPEED) */
                     pat_dirty = 1;
                 } else if (g_bank == 5u) {       /* (3.4) PLEN: the current track's page length in steps, 1..16 (its page is that many steps, then the next one) */
@@ -2680,7 +2745,7 @@ static void app_main(void)
         if (page_drawn == NPAGE) { draw_head(); name_drawn = info_drawn = ~0u; }   /* (after the lamp: all again) */
         if (page != page_drawn && page_drawn != NPAGE) { lcd_fill(0, 82, 240, 158, C_BG); if (page_drawn == PG_GROOVE) info_drawn = ~0u; }   /* another page: what the last one left goes first (GROOVE: the key's line too) */
         {
-            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | (uint32_t)(page == PG_SONG) << 31 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.preset[2] << 3 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
+            uint32_t ns = ((set.preset | (page == PG_GROOVE) << 6 | (page == PG_GENIE) << 30 | (uint32_t)(page == PG_SONG) << 31 | g_track << 27 | fs_g.kit << 7) ^ (uint32_t)fs_g.preset[0] << 13 ^ (uint32_t)fs_g.preset[1] << 20 ^ (uint32_t)fs_g.snd_ok << 25) | (toast_t != 0u) << 10 | (toast_t & 0xFFFu) << 11;
             ns ^= (uint32_t)pat_cur * 0x9E3779B1u;   /* (the groove's header: its pattern) */
             if (ns != name_drawn) { name_drawn = ns; draw_name(page); }
         }

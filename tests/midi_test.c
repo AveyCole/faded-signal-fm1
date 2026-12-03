@@ -26,8 +26,8 @@ int main(void)
     blank(); fs_g.steps[M_KICK][0] = 0xFFFFu; fs_play = 1; run(S * 4); fs_play = 0; run(256);
     CHECK(g_mout_n == 0u, "channels OFF: nothing out");
     /* the kick on 10 (note 36), the HEX on 2: on, then off at its length; a VELO 50 step */
-    blank(); fs_midi.ch[M_KICK] = 10; fs_midi.ch[M_HEX] = 2;
-    fs_g.steps[M_KICK][0] = 1u; fs_g.steps[M_HEX][0] = 1u << 4; fs_g.note[M_HEX - M_HEX][4] = 60; fs_g.len[0][4] = 2;
+    blank(); fs_midi.ch[M_KICK] = 10; fs_midi.ch[M_SYN] = 2;
+    fs_g.steps[M_KICK][0] = 1u; fs_g.steps[M_SYN][0] = 1u << 4; fs_g.note[M_SYN - M_SYN][4] = 60; fs_g.len[0][4] = 2;
     fs_stx.vel[M_KICK][0] = 50;
     fs_play = 1; run(S * 8);
     printf("out:"); for (i = 0; i < g_mout_n && i < 64u; i++) printf(" %02X/%u/%u", g_mout[i][0], g_mout[i][1], g_mout[i][2]); printf("\n");
@@ -37,7 +37,7 @@ int main(void)
     CHECK(g_mout[2][0] == 0x91u && g_mout[2][1] == 60u && g_mout[2][2] == 100u, "HEX on: ch 2, note 60, velocity 100");
     CHECK(g_mout[3][0] == 0x81u && g_mout[3][1] == 60u, "HEX off");
     /* stop: whatever is held ends */
-    blank(); fs_midi.ch[M_HEX] = 3; fs_g.steps[M_HEX][0] = 1u; fs_g.note[0][0] = 64; fs_g.len[0][0] = 16;
+    blank(); fs_midi.ch[M_SYN] = 3; fs_g.steps[M_SYN][0] = 1u; fs_g.note[0][0] = 64; fs_g.len[0][0] = 16;
     fs_play = 1; run(S); fs_play = 0; run(256);
     for (i = 0; i < g_mout_n; i++) { if ((g_mout[i][0] & 0xF0u) == 0x90u) ons++; if ((g_mout[i][0] & 0xF0u) == 0x80u) offs++; }
     printf("stop mid-note: %u on, %u off\n", ons, offs);
@@ -45,14 +45,14 @@ int main(void)
     /* blob 3: v2.6's lanes alone (7 tracks) still load, widened (MIDI as default); v2.7's lanes + MIDI widened; (v2.9) the
      * nine-track layout round-trips */
     { fs_lane_v3_t l7; fs_midi_v3_t m7; static uint8_t b7[sizeof l7 + sizeof m7]; uint32_t t;
-      memset(&l7, 0, sizeof l7); l7.magic = FS_LANE_MAGIC; for (t = 0; t < G_NT7; t++) l7.spd[t] = 1; l7.spd[6] = 3; l7.spd[4] = 2;
+      memset(&l7, 0, sizeof l7); l7.magic = FS_LANE_MAGIC; for (t = 0; t < G_NT7; t++) l7.spd[t] = 1; l7.spd[5] = 3; l7.spd[4] = 2; l7.spd[6] = 4;
       blob_save(3, &l7, sizeof l7);
       memset(&fs_lane, 0, sizeof fs_lane); fs_midi.ch[2] = 0; set_load();
-      CHECK(fs_lane.magic == FS_LANE_MAGIC && fs_lane.spd[M_FM] == 3u && fs_lane.spd[M_HEX] == 2u && fs_lane.spd[M_DR5] == 1u && fs_midi.note[0] == 36u && fs_midi.note[M_DR6] == 45u, "v2.6 blob 3");
+      CHECK(fs_lane.magic == FS_LANE8_MAGIC && fs_lane.spd[M_CHORD] == 3u && fs_lane.spd[M_SYN] == 2u && fs_lane.spd[M_DR5] == 1u && fs_midi.note[0] == 36u && fs_midi.note[M_DR6] == 45u, "v2.6 blob 3");
       memset(&m7, 0, sizeof m7); m7.magic = FS_MIDI_MAGIC; m7.och = 5; m7.thru = 1; m7.ch[2] = 7; m7.ch[5] = 9; m7.note[3] = 50;
       memcpy(b7, &l7, sizeof l7); memcpy(b7 + sizeof l7, &m7, sizeof m7); blob_save(3, b7, sizeof b7);
       memset(&fs_midi, 0, sizeof fs_midi); memset(&fs_lane, 0, sizeof fs_lane); set_load();
-      CHECK(fs_midi.ch[2] == 7u && fs_midi.ch[M_CHORD] == 9u && fs_midi.ch[M_DR5] == 0u && fs_midi.note[3] == 50u && fs_midi.och == 5u && fs_midi.thru == 1u && fs_lane.spd[M_FM] == 3u, "v2.7 blob 3, widened");
+      CHECK(fs_midi.ch[2] == 7u && fs_midi.ch[M_CHORD] == 9u && fs_midi.ch[M_DR5] == 0u && fs_midi.note[3] == 50u && fs_midi.och == 5u && fs_midi.thru == 1u && fs_lane.spd[M_CHORD] == 3u, "v2.7 blob 3, widened");
       fs_midi.ch[M_DR6] = 11; fs_lane.spd[M_DR5] = 4;
       { static uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod]; mod_default(); memcpy(b3, &fs_lane, sizeof fs_lane); memcpy(b3 + sizeof fs_lane, &fs_midi, sizeof fs_midi); memcpy(b3 + sizeof fs_lane + sizeof fs_midi, &fs_mod, sizeof fs_mod); blob_save(3, b3, sizeof b3); }
       memset(&fs_midi, 0, sizeof fs_midi); memset(&fs_lane, 0, sizeof fs_lane); set_load();

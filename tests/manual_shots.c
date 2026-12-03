@@ -64,9 +64,9 @@ int main(int argc, char **argv)
 
     /* GROOVE and its knob sets (DR5: a clap, DR6: a tom) */
     g_set(M_DR5, 4, 1); g_set(M_DR5, 12, 1); g_set(M_DR6, 14, 1); g_set(M_DR6, 15, 1);
-    fs_lk[M_HEX][4][G_PITCH] = 70; fs_g.mute = 1u << M_METAL;
+    fs_lk[M_SYN][4][G_PITCH] = 70; fs_g.mute = 1u << M_METAL;
     g_track = M_KICK; groove(0, -1, "groove");
-    g_track = M_HEX; groove(0, 4, "gs1");
+    g_track = M_SYN; groove(0, 4, "gs1");
     g_track = M_SNARE; groove(1, -1, "gs2");
     fs_stx.cha[M_SNARE][4] = 108; fs_stx.vel[M_SNARE][4] = 90; fs_stx.nud[M_SNARE][4] = 3; groove(2, 4, "gs3");
     fs_stx.lcha[M_SNARE] = 80; groove(2, -1, "steps");
@@ -76,7 +76,7 @@ int main(int argc, char **argv)
     /* the Genie, SONGS */
     draw_genie_intro(); dump("genie_intro");
     gn_init(); gn.config.root = set.root; gn.config.scale = GN_HOME;   /* (as app_main starts it) */
-    g_track = M_HEX; gn_focus = 2; gn_intro = 0; toast_t = 0;
+    g_track = M_SYN; gn_focus = 2; gn_intro = 0; toast_t = 0;
     draw_head(); draw_name(PG_GENIE); draw_info(); draw_genie(); dump("genie");
     memcpy(sname[0], "NIGHT DRIVE", 11); memcpy(sname[2], "TAPE HISS", 9); song_used = 0x0Du; song_sel = 2;
     toast_t = 0; draw_head(); draw_name(PG_SONG); draw_info(); draw_songs(); dump("songs");

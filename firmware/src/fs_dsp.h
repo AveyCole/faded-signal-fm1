@@ -4,7 +4,7 @@
  *   voices   2 detuned saw/pulse oscillators (polyBLEP, WAVE morphs saw -> pulse, slow PWM), a triangle sub an octave
  *            down, analog slop and drift, a resonant state-variable lowpass (key tracked, its own envelope), an
  *            attack / decay / sustain / release envelope; 8 of them (the 3DS has 16)
- *   groove   the 3DS app's groovebox under PLAY (fs_groove.h): 4 drum machines and 6 kits, HEX and CHORD on the voices
+ *   groove   the 3DS app's groovebox under PLAY (fs_groove.h): 4 drum machines and 6 kits, SYNTH and CHORD on the voices
  *   master   Juno-ish chorus, ping-pong tape echo on the tempo, a small Freeverb, AGE (sample hold, crush, cassette
  *            rolloff, hiss, crackle), tape wow and flutter (WOBBLE), the soft clip
  *
@@ -16,7 +16,7 @@
 #include "fs_tables.h"
 
 #ifndef FS_NV
-#define FS_NV 16u                               /* voices (8 until v2.8: the keys and HEX / CHORD / FM ran out); half on each core */
+#define FS_NV 16u                               /* voices (8 until v2.8: the keys and the synth lanes ran out); half on each core */
 #endif
 #define FS_NV_MIN 4u
 #ifdef DINGHY_HOST
@@ -41,10 +41,11 @@ static volatile uint8_t fs_p[P_NPARAM];
 static volatile uint8_t fs_eng;                 /* the keys' sound's */
 /* (3.9) the voices' filter (FILTER, the sound's 4th page): 0-3 the state-variable filter's LP / HP / BP / NOTCH, 12 dB;
  * 4-7 a four-stage ladder (our own: one-pole stages, zero-delay each, the feedback a sample late,
- * a cubic soft clip on its input; once a sample) taking 1-4 stages: 6 / 12 / 18 / 24 dB. [0] the keys' sound, [1..3] HEX CHORD FM's */
+ * a cubic soft clip on its input; once a sample) taking 1-4 stages: 6 / 12 / 18 / 24 dB. [0] the keys' sound, [1..2] SYNTH CHORD's */
 #define FS_NFT 8u
+#define FS_NBANK 3u                             /* the voices' sounds: 0 the keys', 1 SYNTH's, 2 CHORD's */
 static const char *const FS_FT_NAME[FS_NFT] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LADR 6", "LADR 12", "LADR 18", "LADR 24"};
-static volatile uint8_t fs_ftype[4];
+static volatile uint8_t fs_ftype[FS_NBANK];
 static const int32_t FS_FM_RATIO[12] = {        /* Q16: 0.5 1 1.5 2 2.5 3 3.5 4 5 6 7 9 */
     32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144, 327680, 393216, 458752, 589824};
 static const char *const FS_FM_RATIO_NAME[12] = {"0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "9"};
@@ -115,7 +116,7 @@ static int32_t fs_lsat(int32_t u)
 
 /* ---- the voices */
 typedef struct {
-    uint8_t active, stage, note, bank;          /* bank: the sound it plays (0 the keys', 1 HEX's, 2 CHORD's) */
+    uint8_t active, stage, note, bank;          /* bank: the sound it plays (0 the keys', 1 SYNTH's, 2 CHORD's) */
     uint16_t id;
     uint32_t start, ph1, ph2, ph3, ph4, ph5;    /* ph4, ph5: FM's modulators */
     int32_t env;                                /* Q28: 1.0 = 1 << 28 */
@@ -131,7 +132,7 @@ typedef struct {
     int32_t glide_step;                         /* ... a block's change in it (0: not gliding) */
 } fs_voice_t;
 static fs_voice_t fs_v[FS_NV];
-static uint8_t fs_last_note[4] = {255, 255, 255, 255};   /* (3.2) GLIDE: the last note each sound played (255: none) */
+static uint8_t fs_last_note[FS_NBANK] = {255, 255, 255};   /* (3.2) GLIDE: the last note each sound played (255: none) */
 static volatile int32_t fs_live_amp = 65536;    /* the keys' level (the mixer's LIVE), Q16 */
 static volatile uint8_t fs_keys_glide;          /* (3.2) GLIDE: the keys' glide (GLOBAL, SEL, 4th knob; faded.c keeps it) */
 static uint32_t fs_vcount;
@@ -350,10 +351,10 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 
 #include "fs_fx.h"                              /* the drop-in FX (the FX page) */
 
-/* ---- the voices: the four sounds a voice may play (0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's), worked out
+/* ---- the voices: the three sounds a voice may play (0 the keys' (fs_p), 1 SYNTH's, 2 CHORD's), worked out
  * once a block; then voices lo..hi-1 into L R. Core 0 renders the first half, core 1 (when it runs) the second */
 typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, ft; } fs_bank_t;
-static fs_bank_t fs_bk[4];
+static fs_bank_t fs_bk[FS_NBANK];
 static int32_t fs_vbend, fs_vpw;
 
 /* (v2.9) the LFO (the LFO page): moves the keys' sound's cutoff, pitch, level, wave, reso or pan; a value a sub-block */
@@ -407,7 +408,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
             if (!v->active) continue;
             if (v->bank == 0u) { dsend_v = fs_keys_dsend; rsend_v = fs_keys_rsend; }   /* the keys: SPACE */
             else {
-                uint32_t lane = M_HEX + v->bank - 1u;
+                uint32_t lane = M_SYN + v->bank - 1u;
                 dsend_v = mul16((int32_t)fs_g.send_d[lane] * 516, 36045);
                 rsend_v = (int32_t)fs_g.send_r[lane] * 516;
             }
@@ -594,7 +595,7 @@ static void fs_audio(int32_t *out, uint32_t n)
     fs_keys_rsend = (int32_t)fs_p[P_SPACE] * 516;   /* (3.2) the keys' sends, from SPACE, as before */
     fs_keys_dsend = mul16(fs_keys_rsend, 36045);
     lfo_block(n);
-    fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
+    fs_groove(drm_l, drm_r, n);                 /* first: its SYNTH / CHORD steps start voices for this block */
     fs_enforce_cap();                           /* (3.7.1) the load's cap, on what sounds now */
 
     {   /* ---- the voices: half on core 1 (when it runs), half here; then its half added in */
@@ -602,7 +603,7 @@ static void fs_audio(int32_t *out, uint32_t n)
         int c1;
         fs_vbend = bend_q12();
         fs_vn = n;
-        for (bi = 0; bi < 4u; bi++) {
+        for (bi = 0; bi < FS_NBANK; bi++) {
             const volatile uint8_t *pp = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_g.snd[bi - 1u] : fs_p;   /* (not recorded yet: the keys') */
             int32_t att_p = pp[P_ATTACK], rel_p = pp[P_RELEASE];
             fs_bk[bi].wave = pp[P_WAVE] * 516;                          /* Q16 */
@@ -617,7 +618,7 @@ static void fs_audio(int32_t *out, uint32_t n)
             fs_bk[bi].cut0 = (27 << 8) + 128 + pp[P_CUTOFF] * 206;         /* 40 Hz x 2^(8.5 cutoff), Q8 semitones */
             fs_bk[bi].env_amt = pp[P_ENVAMT] * 157;                        /* 6.5 octaves at full */
             fs_bk[bi].det_q16 = pitch_q16((int32_t)pp[P_DETUNE] * 1230 / 127);   /* up to 30 cents */
-            fs_bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (HEX / CHORD / FM: theirs) */
+            fs_bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (SYNTH / CHORD: theirs) */
             fs_bk[bi].ft = (bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_ftype[bi] : fs_ftype[0]) % FS_NFT;
             fs_bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
             fs_bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */

@@ -22,13 +22,13 @@ int main(void)
     fs_play = 1;
     for (i = 0; i < 8u; i++) { block(); if (fs_sc_g[0] < lo) lo = fs_sc_g[0]; }
     CHECK(lo < 2000, "the kick ducks");
-    CHECK(fs_sc_mask == 0x0Fu, "SYNTHS: the voices' four sounds");
+    CHECK(fs_sc_mask == 0x07u, "SYNTHS: the voices' three sounds");
     fs_play = 0;
     for (i = 0; i < 400u; i++) block();
     last = fs_sc_g[255];
     CHECK(last == ONE, "and lets go");
-    fs_mod.sc[0] = M_HEX; fs_mod.sc[1] = 7; mod_apply(); block();   /* HEX ducks ALL: not itself */
-    CHECK(fs_sc_mask == (0x1Fu & ~0x02u), "a synth source: not itself");
+    fs_mod.sc[0] = M_SYN; fs_mod.sc[1] = 6; mod_apply(); block();   /* SYNTH ducks ALL: not itself */
+    CHECK(fs_sc_mask == (0x17u & ~0x02u), "a synth source: not itself");
     fs_mod.sc[2] = 0; mod_apply(); block();
     CHECK(fs_sc_mask == 0u, "AMOUNT 0: off");
 

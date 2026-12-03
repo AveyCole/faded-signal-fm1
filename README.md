@@ -11,11 +11,11 @@ A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
   black keys play chords (named on screen as you play them), arpeggiator, tape age / wow / noise.
 - **Modulation:** an LFO (rate, depth, shape; cutoff, pitch, level, wave, reso or pan) and a sidechain (any track or
   the keys ducks the synths, one synth track, the drums or everything, with attack, hold and release).
-- **Groovebox:** 9 tracks (KICK, SNARE, METAL, PERC, DR5 clap, DR6 tom, HEX, CHORD, FM), up to 64 steps, each track
+- **Groovebox:** 8 tracks (KICK, SNARE, METAL, PERC, DR5 clap, DR6 tom, SYNTH, CHORD), up to 64 steps, each track
   with its own speed and length, p-locks, chance (and A:B conditions), velocity, nudge and ratchets on every step,
   patterns A–D with chain and repeat, 8 songs, 14 drum kits plus a six-sample kit of your own, and the Sequence Genie.
   Record live, quantized or with your timing kept; the keys can play the drum kit.
-- **Mixer:** eleven faders: the nine tracks, the live keys, swing.
+- **Mixer:** ten faders: the eight tracks, the live keys, swing.
 - **Drop-in FX:** STUTTER, TAPESTOP, REVERSE, LOWPASS, HIGHPASS, RADIO, LO-FI, WARP, VINYL, GATE, DUB, WASH,
   held or latched from the keys.
 - **MIDI & USB:** MIDI in (USB and TRS), keys and per-track groove notes out, clock out, THRU; USB audio out at
@@ -47,7 +47,7 @@ The full guide, every page and control with screens drawn by the firmware, is th
 | --- | --- |
 | HOME / SELECT | the home screen (the sound, large, its knobs as arcs); SELECT walks the sound pages |
 | PLAY / REC | start / stop the groove; record what you play (GLOBAL, SEL: REC QUANT or FREE) |
-| SEQ | groove page: KNOBs edit the selected track; SEL for VOL / PAN / PAGES / TEMPO, the step settings (CHANCE VELO NUDGE RATCH), SPEED / LENGTH / MIDI / NOTE, and PATTERN / CHAIN / REPEAT; OCT-/+ flip pages; black keys mute; PRESETS changes the kit (HEX / CHORD / FM selected: that track's own sound) |
+| SEQ | groove page: KNOBs edit the selected track; SEL for VOL / PAN / PAGES / TEMPO, the step settings (CHANCE VELO NUDGE RATCH), SPEED / LENGTH / MIDI / NOTE, and PATTERN / CHAIN / REPEAT; OCT-/+ flip pages; black keys mute; PRESETS changes the kit (SYNTH / CHORD selected: that track's own sound) |
 | EDIT | tap: the mixer (eleven faders, four on the knobs, SEL for the next four). Hold on the home screen: the keys play the drum kit |
 | LFO / ENV | tap: the LFO page / ENVELOPE. Hold: FILTER / the SIDECHAIN |
 | FX | FX page (white keys hold FX, SEL hold/latch, KNOB 1/2 = X/Y); press again for TAPE |
