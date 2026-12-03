@@ -118,7 +118,7 @@ int main(int argc, char **argv)
     printf("%u sector reads\n", (unsigned)reads);
     plugged = 0; service(1);
     CHECK(SS->st == 0u && !SS->t[0].ok, "pulled out: nothing plays from it");
-    { char s[12]; stk_trk = 0; stk_status(s); CHECK(!strcmp(s, "NO USB"), "and the screen says so"); }
+    { char s[12]; stk_trk = 0; stk_status(s); CHECK(!strcmp(s, "PWR HUB?"), "and the screen says so"); }
     plugged = 1; service(3);
     CHECK(SS->st == 1u && SS->nf == 6u, "plugged back in: listed again");
     stk_host(0);

@@ -378,7 +378,7 @@ static void stk_status(char *s)                 /* the FILE column: the drum's f
     uint32_t i;
     if (!stk_on) w = "--";
     else if (S->st == 2u) w = S->why == STK_W_FAT ? "NO FAT" : S->why == STK_W_DISK ? "NO DISK" : "USB ERR";
-    else if (S->st != 1u) w = "NO USB";
+    else if (S->st != 1u) w = "PWR HUB?";
     else if (!S->nf) w = "NO WAV";
     else if (k->sel != k->file) { w = S->f[k->sel ? k->sel - 1u : 0].name; if (!k->sel) w = "NONE"; }
     else if (k->err) w = k->err == 2u ? "FRAG" : "NOT 16B";

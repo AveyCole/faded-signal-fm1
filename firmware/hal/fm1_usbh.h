@@ -13,8 +13,8 @@
  *   fm1_usbh_se0()         both lines low: nothing attached (or it has gone)
  *   fm1_usbh_low_speed(on) the controller's low-speed bit (CON0 bit 1)
  *
- * The 5 V a stick needs is not switched here: the FM-1's port gives it on its own as far as we know
- * (Xfer's Shrub plays USB MIDI keyboards from it). A powered hub works either way. */
+ * The FM-1 does NOT source 5 V on its USB-C port (the controller's VBUS-valid bit is only the session's):
+ * a bus-powered stick or reader needs a powered hub (or powered OTG adapter) between it and the FM-1. */
 #pragma once
 #include <stdint.h>
 #include "fm1_usb.h"
@@ -29,7 +29,7 @@ FM1_INLINE void fm1_usbh_phy_on(void *ep0)
     FM1_USB_IO_CON1 = 0;
     FM1_USB_CON0 = 0;
     FM1_USB_CON1 = 0;
-    fm1_delay_ms(1);
+    fm1_delay_ms(25);                                   /* (as the BSP's host init) */
     FM1_USB_IO_CON0 |= (1u << 9) | (1u << 10);          /* D+ D-: digital inputs (usb_set_die: bit gpio - 139) */
     FM1_USB_IO_CON0 &= ~((1u << 6) | (1u << 7));        /* no pull-ups (gpio - 142) */
     FM1_USB_IO_CON0 |= (1u << 4) | (1u << 5);           /* the host's pull-downs (gpio - 144) */
