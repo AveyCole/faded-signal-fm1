@@ -130,6 +130,29 @@ static const uint32_t FS_INC_C9[12] = {         /* MIDI 120..131 (C9..B9) at 44.
     1153098554u, 1221665363u, 1294309365u, 1371273005u, 1452813141u, 1539201906u};
 static uint32_t fs_note_inc(uint32_t note) { return note > 131u ? FS_INC_C9[11] : FS_INC_C9[note % 12u] >> (10u - note / 12u); }
 
+/* (3.7.1) the governor's cap holds the voices already sounding too, not just new ones: while more sound than
+ * fs_vmax allows, the quietest of the extras (releasing tails first, then the groove's, keys held last) are
+ * released and faded to a quarter each block, before the render, so a hot pattern sheds load before it overruns */
+static void fs_enforce_cap(void)
+{
+    uint32_t i, n_on = 0, picked = 0, cap = fs_vmax;
+    for (i = 0; i < FS_NV; i++) n_on += fs_v[i].active;
+    while (n_on > cap) {
+        uint32_t best = FS_NV, best_rank = 0;
+        int32_t lo = 0x7FFFFFFF;
+        for (i = 0; i < FS_NV; i++) {
+            uint32_t rank;
+            if (!fs_v[i].active || (picked >> i & 1u)) continue;
+            rank = fs_v[i].stage == 2u ? 3u : fs_v[i].bank ? 2u : 1u;   /* tail, groove note, a held key */
+            if (rank > best_rank || (rank == best_rank && fs_v[i].env < lo)) { best = i; best_rank = rank; lo = fs_v[i].env; }
+        }
+        if (best == FS_NV) break;
+        picked |= 1u << best;
+        fs_v[best].stage = 2; fs_v[best].id = 0xFFFFu; fs_v[best].env >>= 2;
+        n_on--;
+    }
+}
+
 /* fade the two quietest tails (releasing voices) fast, so a hot block sheds load instead of crackling */
 static void fs_shed_tails(void)
 {
@@ -151,9 +174,11 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note, uint8_t bank)
     uint32_t cap = fs_vmax;                     /* the load gate: a hot last block caps new voices at 12, so they steal instead of adding */
     for (i = 0; i < FS_NV; i++) n_on += fs_v[i].active;
     if (fs_render_raw > 75u && cap > 12u) cap = 12u;
-    if (n_on < cap)                             /* a free one, the two cores' halves in turn (0, 8, 1, 9 ..): the load shared */
+    if (n_on < cap)                             /* a free one: core 1's half first (8..15, then 0..7) */
         for (i = 0; i < FS_NV; i++) {
-            uint32_t k = (i >> 1) + (i & 1u) * (FS_NV / 2u);
+            /* (3.7.1) core 0 also renders the drums, the FX, the master and the USB tap; core 1 only voices, and sat
+             * waiting while core 0 set the block's length. Its slots fill first now; one core: the order is moot */
+            uint32_t k = (i + FS_NV / 2u) % FS_NV;
             if (!fs_v[k].active) { best = k; break; }
         }
     if (best == FS_NV)                          /* the quietest releasing voice */
@@ -535,6 +560,7 @@ static void fs_audio(int32_t *out, uint32_t n)
     fs_keys_dsend = mul16(fs_keys_rsend, 36045);
     lfo_block(n);
     fs_groove(drm_l, drm_r, n);                 /* first: its HEX / CHORD steps start voices for this block */
+    fs_enforce_cap();                           /* (3.7.1) the load's cap, on what sounds now */
 
     {   /* ---- the voices: half on core 1 (when it runs), half here; then its half added in */
         uint32_t bi;

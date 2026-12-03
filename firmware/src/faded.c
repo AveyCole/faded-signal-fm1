@@ -51,16 +51,28 @@ static volatile uint32_t render_pct;            /* the render's share of a block
  * recording USB audio overran the block while the governor still thought it was light. */
 static void app_audio_load(uint32_t us, uint32_t n)
 {
+    /* (3.7.1) USB audio is a fixed cost no voice cut removes (48 kHz more: the resampler), so while it streams
+     * the governor cuts sooner; and it cuts fast but grows back slowly (a voice every 8 light blocks), so a
+     * dense pattern does not climb straight back into an overrun */
+    static uint32_t grow;
+#if FELUCCA_UAC
+    const uint32_t usb = uac.feed ? (uac.ring48 ? 2u : 1u) : 0u;
+#else
+    const uint32_t usb = 0;
+#endif
+    const uint32_t hot = 80u - 5u * usb, light = 65u - 5u * usb, over = 85u - 5u * usb;
+    const uint32_t top = cpu1_ok ? FS_NV : 10u;
     fs_render_raw = us * 100u / (n * 1000u / 44u);   /* the block's raw %, for the note-on gate */
     render_pct = (render_pct * 7u + fs_render_raw) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
     /* the load level (3.2): 2 when the render passes 88%, 1 from 79% (unchanged below that) */
     if (render_pct >= 79u) fs_load = render_pct > 88u ? 2u : 1u;
-    /* the governor: fewer voices may start while the render nears the block's time, more again once it's light */
-    if (render_pct > 80u && fs_vmax > FS_NV_MIN) fs_vmax--;
-    else if (render_pct < 65u && fs_vmax < (cpu1_ok ? FS_NV : 10u)) fs_vmax++;
-    else if (!cpu1_ok && fs_vmax > 10u) fs_vmax = 10u;
-    /* a block that ran over: fade its two quietest tails and lower the cap by two */
-    if (fs_render_raw > 85u) { fs_shed_tails(); if (fs_vmax > FS_NV_MIN + 1u) fs_vmax -= 2u; }
+    /* the governor: fewer voices while the render nears the block's time, more again once it's light */
+    if (fs_vmax > top) fs_vmax = top;
+    if ((render_pct > hot || fs_render_raw > hot + 5u) && fs_vmax > FS_NV_MIN) { fs_vmax--; grow = 0; }
+    else if (render_pct < light && fs_vmax < top) { if (++grow >= 8u) { fs_vmax++; grow = 0; } }
+    else grow = 0;
+    /* a block that ran hot: fade its two quietest tails and lower the cap by two (fs_audio holds the cap) */
+    if (fs_render_raw > over) { fs_shed_tails(); if (fs_vmax > FS_NV_MIN + 1u) fs_vmax -= 2u; }
 }
 static void app_audio(int32_t *out, uint32_t n)
 {
