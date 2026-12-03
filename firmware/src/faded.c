@@ -61,7 +61,7 @@ static void app_audio_load(uint32_t us, uint32_t n)
 #else
     const uint32_t usb = 0;
 #endif
-    const uint32_t hot = 80u - 5u * usb, light = 65u - 5u * usb, over = 95u - 5u * usb;   /* (3.10: over: a block that nearly ran out of time) */
+    const uint32_t hot = 80u - 5u * usb, light = 65u - 5u * usb, over = (FS_PLAIN ? 85u : 95u) - 5u * usb;   /* (3.10: over: a block that nearly ran out of time) */
     const uint32_t top = cpu1_ok ? FS_NV : 10u;
     fs_render_raw = us * 100u / (n * 1000u / 44u);   /* the block's raw %, for the note-on gate */
     render_pct = (render_pct * 7u + fs_render_raw) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
@@ -71,11 +71,11 @@ static void app_audio_load(uint32_t us, uint32_t n)
     if (render_pct >= 79u) fs_load = render_pct > 88u ? 2u : 1u;
     /* the governor: fewer voices while the render nears the block's time, more again once it's light */
     if (fs_vmax > top) fs_vmax = top;
-    if ((render_pct > hot || fs_render_raw > over) && fs_vmax > FS_NV_MIN) { fs_vmax--; grow = 0; }   /* (3.10: one at a time) */
-    else if (render_pct < light && fs_vmax < top) { if (++grow >= 4u) { fs_vmax++; grow = 0; } }
+    if ((render_pct > hot || fs_render_raw > (FS_PLAIN ? hot + 5u : over)) && fs_vmax > FS_NV_MIN) { fs_vmax--; grow = 0; }   /* (3.10: one at a time) */
+    else if (render_pct < light && fs_vmax < top) { if (++grow >= (FS_PLAIN ? 8u : 4u)) { fs_vmax++; grow = 0; } }
     else grow = 0;
     /* a block that nearly overran: its two quietest tails let go fast (the cap came down by one above) */
-    if (fs_render_raw > over) fs_shed_tails();
+    if (fs_render_raw > over) { fs_shed_tails(); if (FS_PLAIN && fs_vmax > FS_NV_MIN + 1u) fs_vmax -= 2u; }
 }
 static void app_audio(int32_t *out, uint32_t n)
 {

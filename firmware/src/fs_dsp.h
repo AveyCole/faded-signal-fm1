@@ -43,6 +43,9 @@ static volatile uint8_t fs_eng;                 /* the keys' sound's */
  * 4-7 a four-stage ladder (our own: one-pole stages, zero-delay each, the feedback a sample late,
  * a cubic soft clip on its input; once a sample) taking 1-4 stages: 6 / 12 / 18 / 24 dB. [0] the keys' sound, [1..2] SYNTH CHORD's */
 #define FS_NFT 8u
+#ifndef FS_PLAIN
+#define FS_PLAIN 0                              /* (a test build: 1 plays as 3.8 did: LP 12 only, linear samples, 3.8's shedding) */
+#endif
 #define FS_NBANK 3u                             /* the voices' sounds: 0 the keys', 1 SYNTH's, 2 CHORD's */
 static const char *const FS_FT_NAME[FS_NFT] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LADR 6", "LADR 12", "LADR 18", "LADR 24"};
 static volatile uint8_t fs_ftype[FS_NBANK];
@@ -153,6 +156,7 @@ static fs_bank_t fs_bk[FS_NBANK];
  * load and freeing tails no longer steps the level (each step was a click: the crackle on hot patterns) */
 static void fs_fast_out(fs_voice_t *v)
 {
+    if (FS_PLAIN) { v->stage = 2; v->id = 0xFFFFu; v->env >>= 2; return; }   /* (3.8's: a step to a quarter) */
     uint32_t rs = fs_bk[v->bank].rel_s;
     v->stage = 2; v->id = 0xFFFFu;
     v->rel_mul = rs > 132u ? (uint32_t)((132ull << 16) / rs) : ONE;
@@ -180,7 +184,7 @@ static void fs_enforce_cap(void)
     }
     /* (3.10) near the cap: the groove's quiet tails (under an eighth) go fast, so new notes find a free voice and
      * steal fewer sounding ones */
-    if (n_on + 1u >= cap)
+    if (!FS_PLAIN && n_on + 1u >= cap)
         for (i = 0; i < FS_NV; i++)
             if (fs_v[i].active && fs_v[i].stage == 2u && fs_v[i].bank && fs_v[i].env < (1 << 25) && fs_v[i].rel_mul == ONE) fs_fast_out(&fs_v[i]);
 }
@@ -431,7 +435,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
             const uint32_t fm = bk[v->bank].eng == 1u, fm3 = bk[v->bank].eng == 3u, chip = bk[v->bank].eng == 4u;
             const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
-            const uint32_t ft = bk[v->bank].ft, ltap = ft >= 4u ? ft - 3u : 0u;   /* (3.9) the filter; the ladder's stages */
+            const uint32_t ft = FS_PLAIN ? 0u : bk[v->bank].ft, ltap = ft >= 4u ? ft - 3u : 0u;   /* (3.9) the filter; the ladder's stages */
             if (v->glide_step) {                  /* (3.2) GLIDE: the pitch slides to the note's (every engine) */
                 uint32_t target = fs_note_inc(v->note);
                 base_inc = v->glide_inc;

@@ -904,6 +904,7 @@ static int32_t g_tick(fs_dv_t *v)
         uint32_t i = v->ph[0];
         int32_t x;
         if (i + 2u >= v->inc[1] || v->env < 5033) { v->on = 0; return 0; }
+        if (FS_PLAIN) x = (v->smp[i] + (int32_t)(((int64_t)(v->smp[i + 1u] - v->smp[i]) * (int32_t)v->ph[1]) >> 16)) << 1; else
         x = g_cubic(i ? v->smp[i - 1u] : v->smp[i], v->smp[i], v->smp[i + 1u], v->smp[i + 2u], (int32_t)v->ph[1]) << 1;   /* Q16 */
         v->ph[1] += v->inc[0]; v->ph[0] += v->ph[1] >> 16; v->ph[1] &= 0xFFFFu;
         v->z1 += mul16(v->a1, x - v->z1); x = v->z1;
