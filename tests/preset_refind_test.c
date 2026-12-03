@@ -3,7 +3,7 @@
 #undef main
 #include <string.h>
 static int find(const char *n) { uint32_t i; for (i = 0; i < NPRESET; i++) if (!strcmp(PRESET[i].name, n)) return (int)i; return -1; }
-static void stamp(const char *name, uint32_t n) { uint32_t h = name_hash(name); eng.pad[0] = (uint8_t)h; eng.pad[1] = (uint8_t)(h >> 8); eng.pad[2] = (uint8_t)n; }
+static void stamp(const char *name, uint32_t n) { uint32_t h = name_hash(name); eng.pad[0] = (uint8_t)h; eng.pad[1] = (uint8_t)(h >> 8); filt.npre = (uint8_t)n; }
 int main(void)
 {
     int b = find("FM BELLS"), hp = find("FM HARP"), fail = 0;
@@ -23,7 +23,7 @@ int main(void)
     preset_refind();
     if (set.preset != b || set.p[0] != 9) { puts("FAIL moved"); fail = 1; }
     /* 3: user slot 2 saved when the list had 40 presets -> slot 2 now */
-    set.preset = 42; eng.pad[0] = eng.pad[1] = 0; eng.pad[2] = 40; set.p[0] = 9;
+    set.preset = 42; eng.pad[0] = eng.pad[1] = 0; filt.npre = 40; set.p[0] = 9;
     preset_refind();
     if (set.preset != NPRESET + 2u || set.p[0] != 9) { puts("FAIL user"); fail = 1; }
     /* 4: a current stamped save: left alone */

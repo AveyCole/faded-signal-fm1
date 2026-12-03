@@ -40,8 +40,8 @@ static volatile uint8_t fs_p[P_NPARAM];
 #define FS_NENG 5u                               /* 2: DX, six operators (fs_dx.h); 3: FM3, three operators; 4: CHIP */
 static volatile uint8_t fs_eng;                 /* the keys' sound's */
 /* (3.9) the voices' filter (FILTER, the sound's 4th page): 0-3 the state-variable filter's LP / HP / BP / NOTCH, 12 dB;
- * 4-7 a four-stage ladder (our own: one-pole stages, zero-delay each, the feedback a sample late, run twice a sample,
- * a cubic soft clip on its input) taking 1-4 stages: 6 / 12 / 18 / 24 dB. [0] the keys' sound, [1..3] HEX CHORD FM's */
+ * 4-7 a four-stage ladder (our own: one-pole stages, zero-delay each, the feedback a sample late,
+ * a cubic soft clip on its input; once a sample) taking 1-4 stages: 6 / 12 / 18 / 24 dB. [0] the keys' sound, [1..3] HEX CHORD FM's */
 #define FS_NFT 8u
 static const char *const FS_FT_NAME[FS_NFT] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LADR 6", "LADR 12", "LADR 18", "LADR 24"};
 static volatile uint8_t fs_ftype[4];
@@ -461,11 +461,8 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                 a1 = (int32_t)((0x80000000u / (uint32_t)(ONE + mul16(g, g + kq))) << 1);   /* 1 / (1 + g (g + k)) */
                 a2 = mul16(g, a1);
                 a3 = mul16(g, a2);
-                if (ltap) {                             /* the ladder: one-pole G = g / (1 + g) at twice the rate */
-                    int32_t c2 = cut - (12 << 8), g2;
-                    f = c2 & 255;
-                    g2 = FS_SVF_G[c2 >> 8] + (((FS_SVF_G[(c2 >> 8) + 1] - FS_SVF_G[c2 >> 8]) * f) >> 8);
-                    lG = ONE - (int32_t)((0x80000000u / (uint32_t)(ONE + g2)) << 1);
+                if (ltap) {                             /* the ladder: one-pole G = g / (1 + g) */
+                    lG = ONE - (int32_t)((0x80000000u / (uint32_t)(ONE + g)) << 1);
                     lr = (131072 - kq) * 2;             /* the feedback: 0 .. ~3.9 (it sings near the top) */
                 }
                 {   /* the envelope once a block (the same curve, m samples at a time), ramped across it */
@@ -540,9 +537,9 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                     } else
                         x = o;
                 filt:
-                    if (ltap) {                             /* (3.9) the ladder: twice, x held */
-                        int32_t u, w, o4, r2;
-                        for (r2 = 0; r2 < 2; r2++) {
+                    if (ltap) {                             /* (3.9) the ladder (once a sample: twice cost the CPU too much) */
+                        int32_t u, w, o4;
+                        {
                             u = (x >> 1) + (x >> 3) - mul16(lr, ly);   /* (x 5/8: headroom; the feedback a sample late) */
                             u = fs_lsat(u);
                             w = mul16(lG, u - ic1); u = w + ic1; ic1 = u + w;   /* each stage: y = s + G (in - s), s = y + G (in - s) */

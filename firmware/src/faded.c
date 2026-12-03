@@ -272,7 +272,8 @@ static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
 /* (3.9) the filter's type (fs_dsp.h FS_FT_NAME): the keys' sound's, the user's 8, the synth lanes'. Kept after eng in
  * blob 4 (an older blob 4 is eng alone: then all LP 12, the filter there was before). Not in a song: it keeps eng's size */
 #define FILT_MAGIC 0x544C4946u                  /* "FILT" */
-static struct { uint32_t magic; uint8_t live, user[NUSER], lane[G_NSYN]; } filt = {FILT_MAGIC, 0, {0}, {0}};
+static struct { uint32_t magic; uint8_t live, user[NUSER], lane[G_NSYN], npre; } filt = {FILT_MAGIC, 0, {0}, {0}, 0};   /* npre: the factory list's length
+                                                   (eng.pad[2] was past eng's end: never kept, read as whatever followed) */
 static void filt_push(void)                     /* into the audio */
 {
     uint32_t h;
@@ -396,7 +397,7 @@ static uint32_t name_hash(const char *s)          /* 1..65535 */
 static void eng_stamp(void)                      /* (before each save of blob 4) */
 {
     uint32_t h = is_user(set.preset) ? 0u : name_hash(PRESET[set.preset].name);
-    eng.pad[0] = (uint8_t)h; eng.pad[1] = (uint8_t)(h >> 8); eng.pad[2] = (uint8_t)NPRESET;
+    eng.pad[0] = (uint8_t)h; eng.pad[1] = (uint8_t)(h >> 8); filt.npre = (uint8_t)NPRESET;
 }
 /* at power-on, after the loads: the saved preset found again if the factory list moved under it (by its name), else
  * the one its place now holds is loaded, so the name shown and the sound agree */
@@ -465,7 +466,7 @@ static void lane_remap(uint8_t *q, uint32_t on)  /* a synth lane's preset + 1, s
 static void pat_remap(uint32_t on);
 static void preset_refind(void)
 {
-    uint32_t h = eng.pad[0] | (uint32_t)eng.pad[1] << 8, on = eng.pad[2], i, l, was_user = 0;
+    uint32_t h = eng.pad[0] | (uint32_t)eng.pad[1] << 8, on = filt.npre, i, l, was_user = 0;
     if (on && on != NPRESET) {                   /* the list's length changed: the user's slots moved with it */
         if (set.preset >= on && set.preset < on + NUSER) { set.preset = (uint8_t)(set.preset - on + NPRESET); was_user = 1; }
         for (l = 0; l < G_NSYN; l++) {
@@ -796,6 +797,7 @@ static void set_load(void)
     {   /* (3.9) blob 4: eng then filt; an older one is eng alone */
         static uint8_t b4[sizeof eng + sizeof filt];
         if (!blob_load(4, b4, sizeof b4)) { memcpy(&eng, b4, sizeof eng); memcpy(&filt, b4 + sizeof eng, sizeof filt); }
+        else if (!blob_load(4, b4, sizeof eng + 16u)) { memcpy(&eng, b4, sizeof eng); memcpy(&filt, b4 + sizeof eng, 16u); filt.npre = 0; }   /* (test build 4's) */
         else if (blob_load(4, &eng, sizeof eng)) eng.magic = 0;
         if (filt.magic != FILT_MAGIC) { memset(&filt, 0, sizeof filt); filt.magic = FILT_MAGIC; }
     }
