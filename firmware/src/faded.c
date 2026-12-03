@@ -1073,6 +1073,7 @@ static void page_title(uint32_t pg)
     cv_text((240 - text_w(&FONT_S, PAGE_NAME[pg])) / 2, 0, &FONT_S, PAGE_NAME[pg], C_ACC);
     for (c = 0; c < NSOUNDPG; c++) cv_rect(96 + (int32_t)c * 10, 22, 6, 3, c == pg ? C_ACC : C_BAR);
 }
+static uint32_t batt_pct(uint32_t raw);           /* (3.7.2) below, beside HOME */
 static void draw_page(uint32_t pg)
 {
     uint32_t c;
@@ -1084,11 +1085,12 @@ static void draw_page(uint32_t pg)
         uint32_t v = 0;
         s[0] = 0;
         if (pg == PG_GLOBAL) {
-            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", "GLIDE"}, *const G3[4] = {"RATE", "", "", ""};
+            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", "GLIDE"}, *const G3[4] = {"RATE", "BATT", "", ""};
             static const char *const NR_RATE[4] = {"1/4", "1/8", "1/16", "1/32"};
             name = glob_bank == 2u ? G3[c] : glob_bank ? G2[c] : G[c];
             if (glob_bank == 2u) {                    /* (3.4) the third set (SEL): NOTE REPEAT's rate */
                 if (c == 0u) { put(s, nr_on ? NR_RATE[nr_rate] : "OFF"); v = nr_rate * 127u / 3u; }
+                else if (c == 1u) { if (batt_raw16) put_u(s, batt_raw16 / 16u); else put(s, "--"); v = batt_pct(batt_raw16 / 16u) * 127u / 100u; }   /* (3.7.2) raw, for calibrating */
                 else { s[0] = 0; v = 0; }
             } else if (glob_bank) {                    /* the second set (SEL): where the keys' notes go out, THRU */
                 if (c == 0u) { if (fs_midi.och) put_u(s, fs_midi.och); else put(s, "AS IN"); v = fs_midi.och * 127u / 16u; }
@@ -1179,6 +1181,52 @@ static void home_arc(int32_t cx, int32_t cy, int32_t r, uint32_t v)   /* 270 deg
         cv_rect(x - 1, y - 1, 3, 3, i <= lit && v ? C_TEAL : C_BAR);
     }
 }
+/* (3.7.2) the battery. Not calibrated yet: GLOBAL's third set (SEL) shows the raw reading (BATT); read it on a
+ * full battery and a nearly flat one and put the two here. Until then: a 1:2 divider on a 3.3 V reference
+ * (4.2 V ~ 651, 3.3 V ~ 512). Over BATT_CHG: on the charger (USB lifts PB1 past a full cell) */
+#ifndef BATT_FULL
+#define BATT_FULL 651u
+#endif
+#ifndef BATT_EMPTY
+#define BATT_EMPTY 512u
+#endif
+#ifndef BATT_CHG
+#define BATT_CHG (BATT_FULL + 20u)
+#endif
+static uint32_t batt_pct(uint32_t raw)            /* a Li-ion cell's curve, 3.3 .. 4.2 V, in 1/1000 of the span */
+{
+    static const uint16_t X[7] = {0, 333, 444, 555, 666, 777, 1000}, Y[7] = {0, 10, 40, 65, 80, 90, 100};
+    uint32_t f, i;
+    if (raw <= BATT_EMPTY) return 0;
+    if (raw >= BATT_FULL) return 100;
+    f = (raw - BATT_EMPTY) * 1000u / (BATT_FULL - BATT_EMPTY);
+    for (i = 1; f > X[i]; i++) {}
+    return Y[i - 1] + (Y[i] - Y[i - 1]) * (f - X[i - 1]) / (X[i] - X[i - 1]);
+}
+/* 0: none (no reading yet); 1..5: 0..4 bars, plus 8 on the charger */
+static uint32_t batt_state(void)
+{
+    uint32_t raw = batt_raw16 / 16u, pct;
+    if (!raw) return 0;
+    if (raw >= BATT_CHG) return 5u | 8u;
+    pct = batt_pct(raw);
+    return 1u + (pct >= 75u ? 4u : pct >= 50u ? 3u : pct >= 25u ? 2u : pct >= 8u ? 1u : 0u);
+}
+static uint32_t batt_x(void) { return 206u; }   /* the icon's left edge, top right of HOME */
+static void draw_batt(uint32_t st, uint32_t blink_on)   /* (the HOME canvas: 20 x 9 body, the nub, 4 bars) */
+{
+    const int32_t x = (int32_t)batt_x(), y = 6;
+    uint32_t bars = (st & 7u) - 1u, k;
+    uint16_t c = (st & 8u) ? C_TEAL : bars <= 1u ? C_ACC : C_FAINT;
+    if (!st) return;
+    if (!(st & 8u) && bars == 0u && !blink_on) return;   /* nearly flat: it blinks */
+    cv_rect(x, y, 20, 1, c); cv_rect(x, y + 8, 20, 1, c);
+    cv_rect(x, y, 1, 9, c); cv_rect(x + 19, y, 1, 9, c);
+    cv_rect(x + 20, y + 2, 2, 5, c);
+    for (k = 0; k < bars && k < 4u; k++) cv_rect(x + 2 + (int32_t)k * 4, y + 2, 3, 5, c);
+}
+static uint32_t batt_blink(void) { return (fm1_ms / 500u) & 1u; }
+
 static void draw_home(void)
 {
     static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX", "FM3", "CHIP"};
@@ -1193,8 +1241,9 @@ static void draw_home(void)
     cv_text(10, 4, &FONT_S, s, C_FAINT);
     if (rec_arm || fs_play) {
         const char *t = rec_arm ? "REC" : "PLAY";
-        cv_text(230 - text_w(&FONT_S, t), 4, &FONT_S, t, rec_arm ? C_ACC : C_TEAL);
+        cv_text((batt_state() ? (int32_t)batt_x() - 6 : 230) - text_w(&FONT_S, t), 4, &FONT_S, t, rec_arm ? C_ACC : C_TEAL);
     }
+    draw_batt(batt_state(), batt_blink());        /* (3.7.2) */
     if (toast_t) n = toast; else preset_name(nm, set.preset);
     if (text_w(&FONT_L, n) <= 220) cv_text(10, 40, &FONT_L, n, toast_t ? C_ACC : C_CREAM);
     else {                                       /* two lines: the last space the first line fits up to */
@@ -2596,6 +2645,7 @@ static void app_main(void)
             sig = set.preset | eng.live << 8 | set.root << 10 | set.scale << 14 | set.oct << 19 | set.mode << 22 | set.arp << 23
                 | drum_keys << 24 | rec_arm << 25 | fs_play << 26 | (toast_t != 0u) << 27;
             sig = sig * 31u + set.bpm + (toast_t & 0xFFFu) * 977u;
+            { uint32_t b = batt_state(); sig = sig * 31u + b + ((b & 7u) == 1u && !(b & 8u) ? batt_blink() * 16u : 0u); }   /* (3.7.2) */
             for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
             if (page_drawn != PG_TONE || sig != page_sig) { page_drawn = PG_TONE; page_sig = sig; draw_home(); }
         } else {
@@ -2655,6 +2705,7 @@ static void app_main(void)
             for (k = 0; k < 4u; k++) sig = sig * 31u + fs_mod.lfo[k];
             for (k = 0; k < 6u; k++) sig = sig * 31u + fs_mod.sc[k];
             sig = sig * 31u + side_bank + REC_FREE * 7u;
+            if (page == PG_GLOBAL && glob_bank == 2u) sig = sig * 31u + batt_raw16 / 16u;   /* (3.7.2) BATT, as it moves */
             if (page == PG_GLOBAL) sig = sig * 31u + nr_rate + nr_on * 7u + eng.glide * 131u;   /* (3.4) NOTE REPEAT's rate and on/off, and the keys' GLIDE: the knob's label */
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */

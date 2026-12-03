@@ -44,6 +44,9 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 #define KEY_LED(k) (14u + (k))
 #endif
 
+/* (3.7.2) the battery: PB1's divider (ADC ch 3), raw 0..1023 x 16, averaged once every 250 ms in platform_poll;
+ * 0 until the first reading (and on a computer: no battery shown) */
+static volatile uint32_t batt_raw16 __attribute__((unused));
 #ifdef DINGHY_HOST
 #include "../../tests/host.c"                  /* on a computer: a fake FM-1 (tests/host.c) */
 static uint8_t cpu1_ok;                         /* (one core on a computer: the render does all the voices) */
@@ -483,6 +486,14 @@ static void platform_poll(void)
     }
     if (fm1_ms >= 30000u && bootguard.pending)
         bootguard_clear(&bootguard);            /* 30 s up: this firmware boots */
+    {
+        static uint32_t batt_t;
+        int32_t b;
+        if (fm1_ms - batt_t >= 250u && (b = fm1_adc_read(FM1_ADC_BATT)) > 0) {
+            batt_t = fm1_ms;
+            batt_raw16 = batt_raw16 ? batt_raw16 + (uint32_t)b - batt_raw16 / 16u : (uint32_t)b * 16u;   /* ~4 s */
+        }
+    }
     if ((a = fm1_adc_read(FM1_ADC_MASTER)) >= 0) {
         uint32_t k10;
         knob_avg += (a * 16 - knob_avg) / 8;
