@@ -737,6 +737,15 @@ static int32_t fs_softclip(int32_t x)
     }
     return x < 0 ? -y : y;
 }
+/* (3.9) Catmull-Rom: four neighbours y0..y3, the point between y1 and y2 at f (Q16); Q15 in, Q15 out */
+static int32_t g_cubic(int32_t y0, int32_t y1, int32_t y2, int32_t y3, int32_t f)
+{
+    int32_t c = (y2 - y0) >> 1, b = y0 - ((5 * y1) >> 1) + 2 * y2 - (y3 >> 1), a = ((y3 - y0) >> 1) + ((3 * (y1 - y2)) >> 1), x;
+    x = b + (int32_t)(((int64_t)a * f) >> 16);
+    x = c + (int32_t)(((int64_t)x * f) >> 16);
+    x = y1 + (int32_t)(((int64_t)x * f) >> 16);
+    return x > 32767 ? 32767 : x < -32768 ? -32768 : x;
+}
 static void g_trigger_drum(uint32_t t, uint32_t st)
 {
     uint8_t p[G_NPARAM];
@@ -855,11 +864,13 @@ static int32_t g_tick(fs_dv_t *v)
 #if STK
     if (v->type == G_DV_STK) {                  /* (3.9) a stick file: its frames as the main loop brings them */
         uint32_t i = v->ph[0], t = v->inc[2];
-        int32_t a, b, x;
-        if (i + 1u >= v->inc[1] || v->env < 5033 || !stk_on) { v->on = 0; return 0; }
-        a = stk_at(t, i); b = stk_at(t, i + 1u);
-        if (a == -(1 << 30) || b == -(1 << 30)) return 0;   /* not here yet: wait for it (the disk is slow) */
-        x = (a + (int32_t)(((int64_t)(b - a) * (int32_t)v->ph[1]) >> 16)) << 1;   /* Q16 */
+        int32_t a, b, y0, y3, x;
+        if (i + 2u >= v->inc[1] || v->env < 5033 || !stk_on) { v->on = 0; return 0; }
+        a = stk_at(t, i); b = stk_at(t, i + 1u); y3 = stk_at(t, i + 2u);
+        y0 = i ? stk_at(t, i - 1u) : a;
+        if (a == -(1 << 30) || b == -(1 << 30) || y3 == -(1 << 30)) return 0;   /* not here yet: wait for it (the disk is slow) */
+        if (y0 == -(1 << 30)) y0 = a;
+        x = g_cubic(y0, a, b, y3, (int32_t)v->ph[1]) << 1;   /* Q16 */
         v->ph[1] += v->inc[0]; v->ph[0] += v->ph[1] >> 16; v->ph[1] &= 0xFFFFu;
         v->z1 += mul16(v->a1, x - v->z1); x = v->z1;
         if (v->drive > ONE) x = fs_softclip(mul16(x, v->drive));
@@ -869,10 +880,9 @@ static int32_t g_tick(fs_dv_t *v)
 #endif
     if (v->type == G_DV_SMP) {                  /* the user's sample, read in the flash, interpolated */
         uint32_t i = v->ph[0];
-        int32_t a, b, x;
-        if (i + 1u >= v->inc[1] || v->env < 5033) { v->on = 0; return 0; }
-        a = v->smp[i]; b = v->smp[i + 1u];
-        x = (a + (int32_t)(((int64_t)(b - a) * (int32_t)v->ph[1]) >> 16)) << 1;   /* Q16 */
+        int32_t x;
+        if (i + 2u >= v->inc[1] || v->env < 5033) { v->on = 0; return 0; }
+        x = g_cubic(i ? v->smp[i - 1u] : v->smp[i], v->smp[i], v->smp[i + 1u], v->smp[i + 2u], (int32_t)v->ph[1]) << 1;   /* Q16 */
         v->ph[1] += v->inc[0]; v->ph[0] += v->ph[1] >> 16; v->ph[1] &= 0xFFFFu;
         v->z1 += mul16(v->a1, x - v->z1); x = v->z1;
         if (v->drive > ONE) x = fs_softclip(mul16(x, v->drive));
