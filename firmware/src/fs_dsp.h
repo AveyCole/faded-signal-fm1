@@ -261,11 +261,10 @@ static int fs_quiet(void)
 /* an envelope's rate: 2^30 / samples (~1 - exp(-1 / samples) for the times here) */
 static int32_t fs_rate(uint32_t samples) { return samples < 2u ? (1 << 29) : (int32_t)((1u << 30) / samples); }
 
-/* ---- the tape echo's lines (the master, below); (3.9) while USB is a host, the stick kit's memory (fs_stick.h) */
+/* ---- the tape echo's lines (the master, below) */
 #define DLY_N 32768u
 static int16_t dly_l[DLY_N] __attribute__((section(".pool"), aligned(32)));   /* Q14: the echo (2.0 = 32767) */
 static int16_t dly_r[DLY_N] __attribute__((section(".pool"), aligned(32)));
-#include "fs_stick.h"
 
 /* ---- the groove (fs_groove.h): its drums and its notes */
 static int32_t dec24(int32_t e, int32_t m) { return (int32_t)(((int64_t)e * m) >> 24); }
@@ -692,15 +691,12 @@ static void fs_audio(int32_t *out, uint32_t n)
             sl = mul16(sl, ONE - mul16(chorus, 22938)) + mul16(mul16(tap_l, 52429), chorus);
             sr = mul16(sr, ONE - mul16(chorus, 22938)) + mul16(mul16(tap_r, 52429), chorus);
             /* the ping-pong tape echo */
-            if (stk_on) rd_l = rd_r = 0;            /* (3.9) USB is a host: the lines hold the stick kit, no echo */
-            else {
             rd_l = (int32_t)dly_l[(d_w - d_t) & (DLY_N - 1u)] << 2;
             rd_r = (int32_t)dly_r[(d_w - d_t) & (DLY_N - 1u)] << 2;
             dlp_l += mul16(rd_r - dlp_l, 14942); dlp_r += mul16(rd_l - dlp_r, 14942);   /* 0.3 at 32 kHz */
             dly_l[d_w] = sat16(((fs_dsend[0][i] + fs_dsend[1][i]) + mul16(dlp_l, 40632)) >> 2);   /* (3.2) the tracks' sends, feedback 0.62 */
             dly_r[d_w] = sat16(mul16(dlp_r, 40632) >> 2);
             d_w = (d_w + 1u) & (DLY_N - 1u);
-            }
             /* the reverb (3.2: the tracks' sends; WASH still takes the synth mix, as before) */
             rin = mul16(fs_rsend[0][i] + fs_rsend[1][i] + mul16((sl + sr) >> 1, fx_wash) + mul16(rd_l + rd_r, 9830), 1966) >> 2;
             for (c = 0; c < 4; c++) {
