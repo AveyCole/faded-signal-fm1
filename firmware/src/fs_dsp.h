@@ -147,6 +147,16 @@ static const uint32_t FS_INC_C9[12] = {         /* MIDI 120..131 (C9..B9) at 44.
     1153098554u, 1221665363u, 1294309365u, 1371273005u, 1452813141u, 1539201906u};
 static uint32_t fs_note_inc(uint32_t note) { return note > 131u ? FS_INC_C9[11] : FS_INC_C9[note % 12u] >> (10u - note / 12u); }
 
+typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, ft; } fs_bank_t;
+static fs_bank_t fs_bk[FS_NBANK];
+/* (3.10) a voice let go fast, not cut: its release ~3 ms (the envelope ramps down across the block), so shedding
+ * load and freeing tails no longer steps the level (each step was a click: the crackle on hot patterns) */
+static void fs_fast_out(fs_voice_t *v)
+{
+    uint32_t rs = fs_bk[v->bank].rel_s;
+    v->stage = 2; v->id = 0xFFFFu;
+    v->rel_mul = rs > 132u ? (uint32_t)((132ull << 16) / rs) : ONE;
+}
 /* (3.7.1) the governor's cap holds the voices already sounding too, not just new ones: while more sound than
  * fs_vmax allows, the quietest of the extras (releasing tails first, then the groove's, keys held last) are
  * released and faded to a quarter each block, before the render, so a hot pattern sheds load before it overruns */
@@ -165,9 +175,14 @@ static void fs_enforce_cap(void)
         }
         if (best == FS_NV) break;
         picked |= 1u << best;
-        fs_v[best].stage = 2; fs_v[best].id = 0xFFFFu; fs_v[best].env >>= 2;
+        fs_fast_out(&fs_v[best]);
         n_on--;
     }
+    /* (3.10) near the cap: the groove's quiet tails (under an eighth) go fast, so new notes find a free voice and
+     * steal fewer sounding ones */
+    if (n_on + 1u >= cap)
+        for (i = 0; i < FS_NV; i++)
+            if (fs_v[i].active && fs_v[i].stage == 2u && fs_v[i].bank && fs_v[i].env < (1 << 25) && fs_v[i].rel_mul == ONE) fs_fast_out(&fs_v[i]);
 }
 
 /* fade the two quietest tails (releasing voices) fast, so a hot block sheds load instead of crackling */
@@ -180,8 +195,8 @@ static void fs_shed_tails(void)
         if (fs_v[i].env < lo1) { lo2 = lo1; b2 = b1; lo1 = fs_v[i].env; b1 = i; }
         else if (fs_v[i].env < lo2) { lo2 = fs_v[i].env; b2 = i; }
     }
-    if (b1 != FS_NV) fs_v[b1].env >>= 2;        /* a quarter of their level: they leave within a block or two */
-    if (b2 != FS_NV) fs_v[b2].env >>= 2;
+    if (b1 != FS_NV) fs_fast_out(&fs_v[b1]);    /* (3.10: faded out in ~3 ms, not stepped down) */
+    if (b2 != FS_NV) fs_fast_out(&fs_v[b2]);
 }
 
 static fs_voice_t *fs_note_on(uint16_t id, uint8_t note, uint8_t bank)
@@ -353,8 +368,6 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 
 /* ---- the voices: the three sounds a voice may play (0 the keys' (fs_p), 1 SYNTH's, 2 CHORD's), worked out
  * once a block; then voices lo..hi-1 into L R. Core 0 renders the first half, core 1 (when it runs) the second */
-typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, ft; } fs_bank_t;
-static fs_bank_t fs_bk[FS_NBANK];
 static int32_t fs_vbend, fs_vpw;
 
 /* (v2.9) the LFO (the LFO page): moves the keys' sound's cutoff, pitch, level, wave, reso or pan; a value a sub-block */

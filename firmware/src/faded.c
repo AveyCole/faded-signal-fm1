@@ -45,7 +45,8 @@ static void fs_midi_note(uint32_t on, uint32_t note)
     else { fs_off((uint16_t)(0x400u + note)); rec_off(note); }
 }
 
-static volatile uint32_t render_pct;            /* the render's share of a block's time, % (GLOBAL shows it) */
+static volatile uint32_t render_pct;            /* the render's share of a block's time, % (smoothed: the governor's) */
+static volatile uint32_t render_pk, render_pk_run, render_pk_n;   /* (3.10) the worst block of the last ~second (GLOBAL shows it) */
 /* (3.4.1) the governor: the audio ISR feeds it the whole half-buffer's time (the synth AND the USB tap, the
  * master and the shift), so the load it sees is the real one. Measuring the synth alone hid the USB cost, and
  * recording USB audio overran the block while the governor still thought it was light. */
@@ -60,19 +61,21 @@ static void app_audio_load(uint32_t us, uint32_t n)
 #else
     const uint32_t usb = 0;
 #endif
-    const uint32_t hot = 80u - 5u * usb, light = 65u - 5u * usb, over = 85u - 5u * usb;
+    const uint32_t hot = 80u - 5u * usb, light = 65u - 5u * usb, over = 95u - 5u * usb;   /* (3.10: over: a block that nearly ran out of time) */
     const uint32_t top = cpu1_ok ? FS_NV : 10u;
     fs_render_raw = us * 100u / (n * 1000u / 44u);   /* the block's raw %, for the note-on gate */
     render_pct = (render_pct * 7u + fs_render_raw) / 8u;   /* of the block's time (n / 44.1 kHz), smoothed */
+    if (fs_render_raw > render_pk_run) render_pk_run = fs_render_raw;
+    if (++render_pk_n >= 172u) { render_pk = render_pk_run; render_pk_run = 0; render_pk_n = 0; }   /* (~1 s of 256-sample blocks) */
     /* the load level (3.2): 2 when the render passes 88%, 1 from 79% (unchanged below that) */
     if (render_pct >= 79u) fs_load = render_pct > 88u ? 2u : 1u;
     /* the governor: fewer voices while the render nears the block's time, more again once it's light */
     if (fs_vmax > top) fs_vmax = top;
-    if ((render_pct > hot || fs_render_raw > hot + 5u) && fs_vmax > FS_NV_MIN) { fs_vmax--; grow = 0; }
-    else if (render_pct < light && fs_vmax < top) { if (++grow >= 8u) { fs_vmax++; grow = 0; } }
+    if ((render_pct > hot || fs_render_raw > over) && fs_vmax > FS_NV_MIN) { fs_vmax--; grow = 0; }   /* (3.10: one at a time) */
+    else if (render_pct < light && fs_vmax < top) { if (++grow >= 4u) { fs_vmax++; grow = 0; } }
     else grow = 0;
-    /* a block that ran hot: fade its two quietest tails and lower the cap by two (fs_audio holds the cap) */
-    if (fs_render_raw > over) { fs_shed_tails(); if (fs_vmax > FS_NV_MIN + 1u) fs_vmax -= 2u; }
+    /* a block that nearly overran: its two quietest tails let go fast (the cap came down by one above) */
+    if (fs_render_raw > over) fs_shed_tails();
 }
 static void app_audio(int32_t *out, uint32_t n)
 {
@@ -1188,12 +1191,14 @@ static void draw_page(uint32_t pg)
             else if (c == 1u) put_u(s, set.bpm), v = (set.bpm - 40u) * 127u / 160u;
             else if (c == 2u) { if (set.ch) put_u(s, set.ch); else put(s, "OMNI"); v = set.ch * 127u / 16u; }
             else {                               /* the render's time, of the 5.8 ms a block has (device only) */
-                uint32_t pct = render_pct > 100u ? 100u : render_pct;
+                uint32_t pct = render_pk > 199u ? 199u : render_pk, nv = 0, i;   /* (3.10) the worst block of the last second */
+                for (i = 0; i < FS_NV; i++) nv += fs_v[i].active;
 #ifdef DINGHY_HOST
-                put(s, "--");
+                (void)nv; put(s, "--");
 #else
-                put(put(put_u(s, pct), "%"), cpu1_ok ? " 2C" : " 1C");   /* (the second core: running or not) */
+                put(put(put_u(put(put_u(s, pct), "% "), nv), "V"), cpu1_ok ? " 2C" : " 1C");   /* peak, voices sounding, the second core */
 #endif
+                if (pct > 100u) pct = 100u;
                 v = pct * 127u / 100u;
             }
         } else if (pg == PG_LFO) {               /* (v2.9) RATE DEPTH DEST SHAPE */
@@ -2791,7 +2796,7 @@ static void app_main(void)
             if (page_drawn != PG_MIX || sig != page_sig) { page_drawn = PG_MIX; page_sig = sig; draw_mix(); }
         } else {
             sig = page | (uint32_t)set.bpm << 4 | (uint32_t)set.ch << 12 | (uint32_t)set.root << 17;
-            if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22 ^ (glob_bank | (uint32_t)fs_midi.och << 1 | (uint32_t)fs_midi.thru << 6) * 0x9E3779B1u;   /* (the CPU figure, as it moves) */
+            if (page == PG_GLOBAL) sig ^= ((render_pk > 199u ? 199u : render_pk) << 22) ^ (uint32_t)fs_vcount << 3 ^ (glob_bank | (uint32_t)fs_midi.och << 1 | (uint32_t)fs_midi.thru << 6) * 0x9E3779B1u;   /* (the CPU figure, as it moves) */
             for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
             sig = sig * 31u + eng.live;
             sig = sig * 31u + filt.live;

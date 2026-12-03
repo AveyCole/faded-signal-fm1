@@ -19,6 +19,7 @@ int main(void)
     /* the cap: 9 sounding, cap 5: four go, the groove's (bank 1) before the held key (bank 0) */
     for (i = 0; i < FS_NV; i++) if (fs_v[i].active) { fs_v[i].env = 1 << 26; fs_v[i].stage = 1; }
     fs_v[9].stage = 2; fs_v[9].env = 1 << 27;            /* a tail, even a loud one, goes first */
+    for (i = 0; i < FS_NBANK; i++) fs_bk[i].rel_s = 20000u;   /* (a release of ~0.45 s: the fast one is shorter) */
     fs_vmax = 5;
     fs_enforce_cap();
     {
@@ -27,7 +28,7 @@ int main(void)
         printf("released %u of %u\n", (unsigned)rel, (unsigned)n_active());
         CHECK(rel == 4u, "four released to meet the cap of five");
     }
-    CHECK(fs_v[9].stage == 2u && fs_v[9].env == (1 << 25), "the tail went first, faded to a quarter");
+    CHECK(fs_v[9].stage == 2u && fs_v[9].env == (1 << 27) && fs_v[9].rel_mul < ONE, "the tail went first, let go fast (no step in its level)");
     CHECK(fs_v[0].stage == 1u, "the held key is kept");
     fs_vmax = FS_NV; fs_v[0].stage = 1;
     fs_enforce_cap();
