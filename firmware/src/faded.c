@@ -252,7 +252,7 @@ static const int8_t PAGE_P[4][4] = {
     {P_WAVE, P_DETUNE, P_SUB, P_CHORUS},
     {P_CUTOFF, P_RESO, P_ENVAMT, -2},             /* -2: ENGINE */
     {P_ATTACK, P_DECAY, P_SUS, P_RELEASE},
-    {P_WOBBLE, P_AGE, P_SPACE, -1},
+    {P_WOBBLE, P_AGE, P_SPACE, -3},               /* -3: (3.9) FILTER */
 };
 static const char *const P_NAME[P_NPARAM] = {"WAVE", "DETUNE", "CUTOFF", "RESO", "ENV", "ATK", "REL", "WOBBLE",
                                              "AGE", "SPACE", "SUB", "CHORUS", "SUS", "DECAY"};
@@ -272,6 +272,22 @@ static struct {
  * preset again after the list grows (it is kept by its place in the list). 0 0 0: an older save */
 static struct { uint32_t magic; uint8_t live, user[NUSER]; uint8_t glide, pad[2]; } eng = {ENG_MAGIC, 0, {0}, 0, {0}};   /* glide: (3.2) the keys' GLIDE (GLOBAL, SEL, 4th knob) */
 static struct { uint8_t ver, used; uint8_t p[NUSER][P_NPARAM]; } user;
+/* (3.9) the filter's type (fs_dsp.h FS_FT_NAME): the keys' sound's, the user's 8, the synth lanes'. Kept after eng in
+ * blob 4 (an older blob 4 is eng alone: then all LP 12, the filter there was before). Not in a song: it keeps eng's size */
+#define FILT_MAGIC 0x544C4946u                  /* "FILT" */
+static struct { uint32_t magic; uint8_t live, user[NUSER], lane[G_NSYN]; } filt = {FILT_MAGIC, 0, {0}, {0}};
+static void filt_push(void)                     /* into the audio */
+{
+    uint32_t h;
+    fs_ftype[0] = filt.live % FS_NFT;
+    for (h = 0; h < G_NSYN && h < 3u; h++) fs_ftype[h + 1u] = filt.lane[h] % FS_NFT;
+}
+static void eng_blob_save(void)
+{
+    static uint8_t b4[sizeof eng + sizeof filt];
+    memcpy(b4, &eng, sizeof eng); memcpy(b4 + sizeof eng, &filt, sizeof filt);
+    blob_save(4, b4, sizeof b4);
+}
 static uint32_t nsounds(void) { return NPRESET + NUSER; }
 static int is_user(uint32_t i) { return i >= NPRESET && i < NPRESET + NUSER; }
 
@@ -282,6 +298,7 @@ static void load_preset(uint32_t i)              /* (the tempo stays: the groove
     for (k = 0; k < P_NPARAM; k++)
         set.p[k] = is_user(set.preset) ? user.p[set.preset - NPRESET][k] : PRESET[set.preset].p[k];
     eng.live = is_user(set.preset) ? eng.user[set.preset - NPRESET] : PRESET[set.preset].eng;
+    filt.live = is_user(set.preset) ? filt.user[set.preset - NPRESET] : 0u;   /* (the factory's: LP 12) */
 }
 static uint32_t next_preset(uint32_t i, int32_t e)   /* the factory's, then the user's that are used */
 {
@@ -355,6 +372,7 @@ static void lane_sound(uint32_t h, uint32_t i)   /* synth lane h plays preset i 
     fs_g.snd_ok |= (uint8_t)(1u << h);
     fs_g.preset[h] = (uint8_t)(i + 1u);
     fs_lane.eng[h] = is_user(i) ? eng.user[i - NPRESET] : PRESET[i].eng;
+    filt.lane[h] = is_user(i) ? filt.user[i - NPRESET] : 0u;
 }
 static void track_preset(uint32_t h, int32_t e)
 {
@@ -364,6 +382,7 @@ static void track_preset(uint32_t h, int32_t e)
     fs_g.snd_ok |= (uint8_t)(1u << h);
     fs_g.preset[h] = (uint8_t)(i + 1u);
     fs_lane.eng[h] = is_user(i) ? eng.user[i - NPRESET] : PRESET[i].eng;   /* (its engine) */
+    filt.lane[h] = is_user(i) ? filt.user[i - NPRESET] : 0u;
 }
 static void step_preset(int32_t e)               /* PRESETS: the factory's, then the user's that are used */
 {
@@ -777,7 +796,13 @@ static void set_load(void)
         load_preset(0);
     }
     set_check();
-    if (blob_load(4, &eng, sizeof eng) || eng.magic != ENG_MAGIC) {   /* the engines: blob 4 (none yet: all ANALOG) */
+    {   /* (3.9) blob 4: eng then filt; an older one is eng alone */
+        static uint8_t b4[sizeof eng + sizeof filt];
+        if (!blob_load(4, b4, sizeof b4)) { memcpy(&eng, b4, sizeof eng); memcpy(&filt, b4 + sizeof eng, sizeof filt); }
+        else if (blob_load(4, &eng, sizeof eng)) eng.magic = 0;
+        if (filt.magic != FILT_MAGIC) { memset(&filt, 0, sizeof filt); filt.magic = FILT_MAGIC; }
+    }
+    if (eng.magic != ENG_MAGIC) {                /* the engines: blob 4 (none yet: all ANALOG) */
         uint32_t i; eng.magic = ENG_MAGIC; eng.live = 0; for (i = 0; i < NUSER; i++) eng.user[i] = 0;
         eng.glide = 0;   /* (3.4.1) the keys' GLIDE defaults to off: a stale blob left it on */
         if (!is_user(set.preset)) eng.live = PRESET[set.preset].eng;
@@ -1143,6 +1168,10 @@ static void draw_page(uint32_t pg)
                 uint32_t ms = ix == 3u ? v * v * 50u / 16129u : ix == 4u ? v * v * 250u / 16129u : 10u + v * v * 1000u / 16129u;
                 put(put_u(s, ms), "MS");
             }
+        } else if (PAGE_P[pg][c] == -3) {        /* (3.9) the filter */
+            name = "FILTER";
+            put(s, FS_FT_NAME[filt.live % FS_NFT]);
+            v = (filt.live % FS_NFT) * 127u / (FS_NFT - 1u);
         } else if (PAGE_P[pg][c] == -2) {        /* the engine */
             static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX", "FM3", "CHIP"};
             name = "ENGINE";
@@ -1365,6 +1394,7 @@ static void take_commit(void)
     fs_g.snd_ok |= (uint8_t)(1u << h);
     fs_g.preset[h] = (uint8_t)(set.preset + 1u);   /* (the preset it was played with) */
     fs_lane.eng[h] = eng.live;                  /* (and its engine) */
+    filt.lane[h] = filt.live;                   /* (and its filter) */
     g_set(t, (uint32_t)s, 1);
     if (take.early) fs_skip[t] = (int8_t)s;      /* the step is still to come: it sounded already, live */
     g_dirty = 1;
@@ -1866,6 +1896,7 @@ static void save_user(void)
     if (slot == NUSER) { slot = user_next % NUSER; user_next++; }
     for (k = 0; k < P_NPARAM; k++) user.p[slot][k] = set.p[k];
     eng.user[slot] = eng.live;
+    filt.user[slot] = filt.live;
     user.used |= (uint8_t)(1u << slot);
     set.preset = (uint8_t)(NPRESET + slot);
     {
@@ -2227,6 +2258,7 @@ static void app_main(void)
         if (g_track < G_ND) stk_trk = (uint8_t)g_track;   /* (3.9) the FILE knob's drum: the GROOVE page's */
         stk_service();                           /* (3.9) the USB stick: plugged in, its files, the rings */
 #endif
+        filt_push();                             /* (3.9) the sounds' filters, into the audio */
 
         keys = fm1_in.notes;                     /* bit k: key k (0 = F3 .. 26 = G5) */
         down = keys & ~prev;
@@ -2595,6 +2627,9 @@ static void app_main(void)
                 else if (k == 2u) REC_FREE = e > 0 ? 1u : 0u;   /* (v2.9) REC: QUANT / FREE */
                 else if (k == 3u) { eng.glide = (uint8_t)clampi((int32_t)eng.glide + e, 0, 127); fs_keys_glide = eng.glide; }   /* (3.2) the keys' GLIDE */
                 g_dirty = 1;
+            } else if (PAGE_P[page][k] == -3) { /* (3.9) FILTER: one type a click */
+                filt.live = (uint8_t)clampi((int32_t)(filt.live % FS_NFT) + (e > 0 ? 1 : -1), 0, FS_NFT - 1);
+                filt_push();
             } else if (PAGE_P[page][k] == -2) { /* ENGINE: (v2.9) that engine's first preset, so the name and the sound agree */
                 uint32_t ne = (uint32_t)clampi((int32_t)eng.live + (e > 0 ? 1 : -1), 0, FS_NENG - 1), i;
                 if (ne == 2u) ne = (uint32_t)clampi((int32_t)ne + (e > 0 ? 1 : -1), 0, FS_NENG - 1);   /* (3.5.2) DX is gone from the list: skip it */
@@ -2720,6 +2755,7 @@ static void app_main(void)
             if (page == PG_GLOBAL) sig ^= (render_pct > 100u ? 100u : render_pct) << 22 ^ (glob_bank | (uint32_t)fs_midi.och << 1 | (uint32_t)fs_midi.thru << 6) * 0x9E3779B1u;   /* (the CPU figure, as it moves) */
             for (k = 0; k < P_NPARAM; k++) sig = sig * 31u + set.p[k];
             sig = sig * 31u + eng.live;
+            sig = sig * 31u + filt.live;
             for (k = 0; k < 4u; k++) sig = sig * 31u + fs_mod.lfo[k];
             for (k = 0; k < 6u; k++) sig = sig * 31u + fs_mod.sc[k];
             sig = sig * 31u + side_bank + REC_FREE * 7u;
@@ -2738,10 +2774,10 @@ static void app_main(void)
 
         if ((dirty || gdirty || udirty) && fs_quiet() && !fs_play && fm1_ms - t_change > 2000u) {   /* silent and stopped
                                                  * (an erase stalls the sound) */
-            if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); blob_save(4, &eng, sizeof eng); dirty = 0; }
+            if (dirty) { set_check(); settings_save(&set, sizeof set); eng_stamp(); eng_blob_save(); dirty = 0; }
             if (gdirty) { blob_save(0, &fs_g, sizeof fs_g); fs_lkf.magic = FS_LK_MAGIC; blob_save(2, &fs_lkf, sizeof fs_lkf); { static uint8_t b3[sizeof fs_lane + sizeof fs_midi + sizeof fs_mod]; memcpy(b3, &fs_lane, sizeof fs_lane); memcpy(b3 + sizeof fs_lane, &fs_midi, sizeof fs_midi); memcpy(b3 + sizeof fs_lane + sizeof fs_midi, &fs_mod, sizeof fs_mod); blob_save(3, b3, sizeof b3); } fs_stx.magic = FS_ST_MAGIC; blob_save(5, &fs_stx, sizeof fs_stx); gdirty = 0;
                 if (pat_dirty) { pat_dirty = 0; if (pat_bank_save()) say("PATTERNS TOO FULL", ""); } }
-            if (udirty || names_dirty || chordmaps_dirty) { user_blob_save(); eng_stamp(); blob_save(4, &eng, sizeof eng); udirty = 0; names_dirty = 0; chordmaps_dirty = 0; }
+            if (udirty || names_dirty || chordmaps_dirty) { user_blob_save(); eng_stamp(); eng_blob_save(); udirty = 0; names_dirty = 0; chordmaps_dirty = 0; }
         }
     }
 }

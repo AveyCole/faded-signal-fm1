@@ -39,6 +39,12 @@ static volatile uint8_t fs_p[P_NPARAM];
  * octave above it, ENV the index), 4 CHIP (8-bit GBA: one square, WAVE the duty cycle — 12.5 / 25 / 50 / 75% — a square sub) */
 #define FS_NENG 5u                               /* 2: DX, six operators (fs_dx.h); 3: FM3, three operators; 4: CHIP */
 static volatile uint8_t fs_eng;                 /* the keys' sound's */
+/* (3.9) the voices' filter (FILTER, the sound's 4th page): 0-3 the state-variable filter's LP / HP / BP / NOTCH, 12 dB;
+ * 4-7 a four-stage ladder (our own: one-pole stages, zero-delay each, the feedback a sample late, run twice a sample,
+ * a cubic soft clip on its input) taking 1-4 stages: 6 / 12 / 18 / 24 dB. [0] the keys' sound, [1..3] HEX CHORD FM's */
+#define FS_NFT 8u
+static const char *const FS_FT_NAME[FS_NFT] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LADR 6", "LADR 12", "LADR 18", "LADR 24"};
+static volatile uint8_t fs_ftype[4];
 static const int32_t FS_FM_RATIO[12] = {        /* Q16: 0.5 1 1.5 2 2.5 3 3.5 4 5 6 7 9 */
     32768, 65536, 98304, 131072, 163840, 196608, 229376, 262144, 327680, 393216, 458752, 589824};
 static const char *const FS_FM_RATIO_NAME[12] = {"0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "9"};
@@ -97,13 +103,24 @@ static int32_t fs_blep(int32_t t, int32_t dt)
     return 0;
 }
 
+/* (3.9) the ladder's input clip: z (3 - z^2) / 2 of z = 2/3 u, flat at +-1 from +-1.5 (Q16) */
+static int32_t fs_lsat(int32_t u)
+{
+    int32_t z;
+    if (u >= 98304) return ONE;
+    if (u <= -98304) return -ONE;
+    z = mul16(u, 43691);
+    return mul16(z, 3 * ONE - mul16(z, z)) >> 1;
+}
+
 /* ---- the voices */
 typedef struct {
     uint8_t active, stage, note, bank;          /* bank: the sound it plays (0 the keys', 1 HEX's, 2 CHORD's) */
     uint16_t id;
     uint32_t start, ph1, ph2, ph3, ph4, ph5;    /* ph4, ph5: FM's modulators */
     int32_t env;                                /* Q28: 1.0 = 1 << 28 */
-    int32_t ic1, ic2;                           /* the filter's state, Q16 */
+    int32_t ic1, ic2;                           /* the filter's state, Q16 (the ladder's first two stages) */
+    int32_t lad3, lad4, lady;                   /* (3.9) the ladder's last two stages, its last output (the feedback) */
     int32_t slop, drift, drift_t;               /* 1/4096 semitone */
     int32_t gl, gr;                             /* Q16 */
     int32_t amp, bright;                        /* the groove's notes: level (Q16), cutoff offset (Q8 semitones) */
@@ -194,7 +211,7 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note, uint8_t bank)
         if (v->active && v->stage != 2u) fs_steals++;   /* (the host's tests: a sounding note cut short) */
 #endif
         if (!v->active) {
-            v->env = 0; v->ic1 = v->ic2 = 0;
+            v->env = 0; v->ic1 = v->ic2 = 0; v->lad3 = v->lad4 = v->lady = 0;
             v->rng = fs_xr(); v->ph1 = fs_xr(); v->ph2 = fs_xr(); v->ph3 = fs_xr(); v->ph4 = v->ph1; v->ph5 = v->ph2;
             v->drift = 0;
         }
@@ -338,7 +355,7 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 
 /* ---- the voices: the four sounds a voice may play (0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's), worked out
  * once a block; then voices lo..hi-1 into L R. Core 0 renders the first half, core 1 (when it runs) the second */
-typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, dxi; } fs_bank_t;
+typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, dxi, ft; } fs_bank_t;
 static fs_bank_t fs_bk[4];
 static int32_t fs_vbend, fs_vpw;
 
@@ -404,6 +421,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
             const uint32_t fm = bk[v->bank].eng == 1u, dx = bk[v->bank].eng == 2u, fm3 = bk[v->bank].eng == 3u, chip = bk[v->bank].eng == 4u;
             const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
+            const uint32_t ft = bk[v->bank].ft, ltap = ft >= 4u ? ft - 3u : 0u;   /* (3.9) the filter; the ladder's stages */
             if (v->glide_step) {                  /* (3.2) GLIDE: the pitch slides to the note's (analog / FM; DX jumps) */
                 uint32_t target = fs_note_inc(v->note);
                 base_inc = v->glide_inc;
@@ -420,6 +438,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
             for (b = 0; b < n; b += FS_CTL) {
                 uint32_t inc1, inc2, inc3, m = n - b < FS_CTL ? n - b : FS_CTL, j;
                 int32_t cut, g, a1, a2, a3, f, env = v->env, ic1 = v->ic1, ic2 = v->ic2, dt1, dt2, e15, de15, gle, gre;
+                int32_t l3 = v->lad3, l4 = v->lad4, ly = v->lady, lG = 0, lr = 0;   /* (3.9) the ladder's */
                 uint32_t p1 = v->ph1, p2 = v->ph2, p3 = v->ph3, p4 = v->ph4, p5 = v->ph5, inc4 = 0, inc5 = 0;
                 int32_t idx = 0;
                 uint8_t st = v->stage;
@@ -443,6 +462,13 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                 a1 = (int32_t)((0x80000000u / (uint32_t)(ONE + mul16(g, g + kq))) << 1);   /* 1 / (1 + g (g + k)) */
                 a2 = mul16(g, a1);
                 a3 = mul16(g, a2);
+                if (ltap) {                             /* the ladder: one-pole G = g / (1 + g) at twice the rate */
+                    int32_t c2 = cut - (12 << 8), g2;
+                    f = c2 & 255;
+                    g2 = FS_SVF_G[c2 >> 8] + (((FS_SVF_G[(c2 >> 8) + 1] - FS_SVF_G[c2 >> 8]) * f) >> 8);
+                    lG = ONE - (int32_t)((0x80000000u / (uint32_t)(ONE + g2)) << 1);
+                    lr = (131072 - kq) * 2;             /* the feedback: 0 .. ~3.9 (it sings near the top) */
+                }
                 {   /* the envelope once a block (the same curve, m samples at a time), ramped across it */
                     int32_t e0 = env, mm = (int32_t)m;
                     if (st == 0u) { env += (int32_t)(((int64_t)(335544320 - env) * a_cv * mm) >> 30); if (env >= (1 << 28)) { env = 1 << 28; st = 1; } }
@@ -515,11 +541,33 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                     } else
                         x = o;
                 filt:
+                    if (ltap) {                             /* (3.9) the ladder: twice, x held */
+                        int32_t u, w, o4, r2;
+                        for (r2 = 0; r2 < 2; r2++) {
+                            u = (x >> 1) + (x >> 3) - mul16(lr, ly);   /* (x 5/8: headroom; the feedback a sample late) */
+                            u = fs_lsat(u);
+                            w = mul16(lG, u - ic1); u = w + ic1; ic1 = u + w;   /* each stage: y = s + G (in - s), s = y + G (in - s) */
+                            o4 = u;                             /* (all four always: the feedback is the fourth's; */
+                            w = mul16(lG, u - ic2); u = w + ic2; ic2 = u + w;   /*  the type picks the stage heard) */
+                            if (ltap == 2u) o4 = u;
+                            w = mul16(lG, u - l3); u = w + l3; l3 = u + w;
+                            if (ltap == 3u) o4 = u;
+                            w = mul16(lG, u - l4); u = w + l4; l4 = u + w;
+                            if (ltap == 4u) o4 = u;
+                            ly = u;
+                            v2 = o4;
+                        }
+                        v2 = v2 + (v2 >> 1) + mul16(lr >> 2, v2);   /* (the 5/8 back, and the bass the feedback took) */
+                    } else {
                     v3 = x - ic2;                           /* the state-variable filter (Simper's) */
                     v1 = mul16(a1, ic1) + mul16(a2, v3);
                     v2 = ic2 + mul16(a2, ic1) + mul16(a3, v3);
                     ic1 = v1 + v1 - ic1;
                     ic2 = v2 + v2 - ic2;
+                    if (ft == 1u) v2 = x - mul16(kq, v1) - v2;          /* HP */
+                    else if (ft == 2u) v2 = mul16(kq, v1);              /* BP (its peak at unity) */
+                    else if (ft == 3u) v2 = x - mul16(kq, v1);          /* NOTCH */
+                    }
                     y = (int32_t)(((int64_t)v2 * e15) >> 15);   /* x the envelope (Q15) */
                     e15 += de15;
                 mix:
@@ -530,7 +578,7 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                     p1 += inc1; p2 += inc2; p3 += inc3;
                 }
 #undef BLEP
-                v->env = env; v->ic1 = ic1; v->ic2 = ic2; v->ph1 = p1; v->ph2 = p2; v->ph3 = p3; v->ph4 = p4; v->ph5 = p5;
+                v->env = env; v->ic1 = ic1; v->ic2 = ic2; v->lad3 = l3; v->lad4 = l4; v->lady = ly; v->ph1 = p1; v->ph2 = p2; v->ph3 = p3; v->ph4 = p4; v->ph5 = p5;
                 v->stage = st;                          /* (a release arrives between blocks: the events above) */
             }
             if (v->gate > 0) {                          /* a groove note's length: then its release */
@@ -586,6 +634,7 @@ static void fs_audio(int32_t *out, uint32_t n)
             fs_bk[bi].env_amt = pp[P_ENVAMT] * 157;                        /* 6.5 octaves at full */
             fs_bk[bi].det_q16 = pitch_q16((int32_t)pp[P_DETUNE] * 1230 / 127);   /* up to 30 cents */
             fs_bk[bi].eng = bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_lane.eng[bi - 1u] : fs_eng;   /* (HEX / CHORD / FM: theirs) */
+            fs_bk[bi].ft = (bi && (fs_g.snd_ok >> (bi - 1u) & 1u) ? fs_ftype[bi] : fs_ftype[0]) % FS_NFT;
             fs_bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
             fs_bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
             fs_bk[bi].fmamt = pp[P_ENVAMT];
