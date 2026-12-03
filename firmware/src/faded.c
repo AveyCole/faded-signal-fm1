@@ -893,7 +893,7 @@ static void set_apply(void)                      /* the settings into the sound 
     const scale_t *es;
     uint32_t er;
     for (k = 0; k < P_NPARAM; k++) fs_p[k] = set.p[k];
-    fs_eng = eng.live < FS_NENG ? eng.live : 0u;
+    fs_eng = eng.live < FS_NENG && eng.live != 2u ? eng.live : 0u;   /* (2: the retired DX, ANALOG) */
     g_tempo_apply();   /* (3.4) the loaded pattern's own tempo, or the global one */
     midi_ch = set.ch;
     midi_och = fs_midi.och;
@@ -1165,14 +1165,10 @@ static void draw_page(uint32_t pg)
             put(s, FS_FT_NAME[filt.live % FS_NFT]);
             v = (filt.live % FS_NFT) * 127u / (FS_NFT - 1u);
         } else if (PAGE_P[pg][c] == -2) {        /* the engine */
-            static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX", "FM3", "CHIP"};
+            static const char *const EN[FS_NENG] = {"ANALOG", "FM", "ANALOG", "FM3", "CHIP"};
             name = "ENGINE";
             put(s, EN[eng.live % FS_NENG]);
             v = eng.live * 127u / (FS_NENG - 1u);
-        } else if (PAGE_P[pg][c] == P_WAVE && eng.live == 2u) {   /* DX: WAVE is the patch */
-            name = "PATCH";
-            v = set.p[P_WAVE];
-            put_u(s, v * FS_DX_N / 128u + 1u);
         } else if (PAGE_P[pg][c] == P_WAVE && eng.live == 1u) {   /* FM: WAVE is the modulator's ratio */
             name = "RATIO";
             v = set.p[P_WAVE];
@@ -1198,8 +1194,7 @@ static void tone_knob(uint32_t c, const char **name, char *s, uint32_t *v)
     const int32_t p = PAGE_P[PG_TONE][c];
     *v = set.p[p];
     *name = P_NAME[p];
-    if (p == P_WAVE && eng.live == 2u) { *name = "PATCH"; put_u(s, *v * FS_DX_N / 128u + 1u); }
-    else if (p == P_WAVE && eng.live == 1u) { *name = "RATIO"; put(s, FS_FM_RATIO_NAME[*v * 12u / 128u]); }
+    if (p == P_WAVE && eng.live == 1u) { *name = "RATIO"; put(s, FS_FM_RATIO_NAME[*v * 12u / 128u]); }
     else put_u(s, *v);
 }
 static void home_arc(int32_t cx, int32_t cy, int32_t r, uint32_t v)   /* 270 degrees, lower left round to lower right */
@@ -1260,7 +1255,7 @@ static uint32_t batt_blink(void) { return (fm1_ms / 500u) & 1u; }
 
 static void draw_home(void)
 {
-    static const char *const EN[FS_NENG] = {"ANALOG", "FM", "DX", "FM3", "CHIP"};
+    static const char *const EN[FS_NENG] = {"ANALOG", "FM", "ANALOG", "FM3", "CHIP"};
     char s[48], nm[40], *p;
     const char *n = nm;
     uint32_t c, v;
@@ -2619,11 +2614,6 @@ static void app_main(void)
                 if (ne == 2u) ne = (uint32_t)clampi((int32_t)ne + (e > 0 ? 1 : -1), 0, FS_NENG - 1);   /* (3.5.2) DX is gone from the list: skip it */
                 if (ne != eng.live)
                     for (i = 0; i < NPRESET; i++) if (PRESET[i].eng == ne) { load_preset(i); say(PRESET[i].name, ""); break; }
-            } else if (PAGE_P[page][k] == P_WAVE && eng.live == 2u) {   /* DX: the next patch (its name for a moment) */
-                uint32_t pi = set.p[P_WAVE] * FS_DX_N / 128u;
-                pi = (uint32_t)clampi((int32_t)pi + (e > 0 ? 1 : -1), 0, FS_DX_N - 1);
-                set.p[P_WAVE] = (uint8_t)(pi * 128u / FS_DX_N + 2u);
-                say("DX ", FS_DX_NAME[pi]);
             } else if (PAGE_P[page][k] >= 0) {
                 uint8_t *p = &set.p[PAGE_P[page][k]];
                 *p = (uint8_t)clampi((int32_t)*p + e * 2, 0, 127);

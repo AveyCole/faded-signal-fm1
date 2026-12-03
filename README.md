@@ -6,8 +6,8 @@ A hazy, tape-worn synth, groovebox and FX box for the **M-VAVE FM-1**: a port of
 [Faded Signal](https://github.com/AveyCole/faded-signal) (New 3DS) built on
 [Dinghy](https://github.com/zvenson/dinghy). Integer DSP throughout (the FM-1 has no FPU).
 
-- **Synth:** 16 voices on both cores, three engines (ANALOG saw/pulse, FM two-operator, DX six-operator on an MSFA
-  DX7 core playing Legowelt's "magic DX7" cart), 80 factory sounds plus 8 nameable user slots, scale-locked keys whose
+- **Synth:** 16 voices on both cores, four engines (ANALOG saw/pulse, FM two-operator, FM3 three-operator,
+  CHIP 8-bit square), 80 factory sounds plus 8 nameable user slots, scale-locked keys whose
   black keys play chords (named on screen as you play them), arpeggiator, tape age / wow / noise.
 - **Modulation:** an LFO (rate, depth, shape; cutoff, pitch, level, wave, reso or pan) and a sidechain (any track or
   the keys ducks the synths, one synth track, the drums or everything, with attack, hold and release).
@@ -63,7 +63,7 @@ firmware's own code (`tests/manual_shots.c`) and prints the PDF with Edge or Chr
 
 See [docs/DINGHY.md](docs/DINGHY.md) for the toolchain; `python tools/build.py` makes `build/faded-signal.fwsc`.
 
-GPL-3.0. Built on Dinghy by zvenson. The DX engine (`firmware/src/fs_dx.h`) is a C port of the DX7 core of [MSFA](https://github.com/google/music-synthesizer-for-android), Copyright 2012 Google Inc., Apache License 2.0. The second core's start-up and job hand-off (`firmware/hal/fm1_cpu1.h`) come from [X0X](https://github.com/charlesvestal/fm1-x0x) by Charles Vestal, after [Melodee](https://github.com/keremimo/melodee) by Kerem Kilic, by way of [SLOOP](https://github.com/andrerezemini/sloop-lab) by Andre Rezemini (GPL-3.0).
+GPL-3.0. Built on Dinghy by zvenson. The second core's start-up and job hand-off (`firmware/hal/fm1_cpu1.h`) come from [X0X](https://github.com/charlesvestal/fm1-x0x) by Charles Vestal, after [Melodee](https://github.com/keremimo/melodee) by Kerem Kilic, by way of [SLOOP](https://github.com/andrerezemini/sloop-lab) by Andre Rezemini (GPL-3.0).
 
 ## Support
 <p align="center">

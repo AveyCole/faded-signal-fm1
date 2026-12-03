@@ -34,10 +34,10 @@ enum { P_WAVE, P_DETUNE, P_CUTOFF, P_RESO, P_ENVAMT, P_ATTACK, P_RELEASE, P_WOBB
 static volatile uint8_t fs_p[P_NPARAM];
 /* the oscillators' engine: 0 ANALOG (saw / pulse, triangle sub), 1 FM (a sine carrier and a sine modulator for each of
  * the two, WAVE the modulator's ratio, ENV the index's depth, the index following the envelope; a sine sub),
- * 2 DX (six operators, MSFA's DX7 core — retired, the presets are gone and the knob skips it),
+ * 2 (unused: the retired DX engine's number; a sound saved with it plays ANALOG),
  * 3 FM3 (three operators: one carrier, two modulators in parallel; WAVE the first modulator's ratio, the second an
  * octave above it, ENV the index), 4 CHIP (8-bit GBA: one square, WAVE the duty cycle — 12.5 / 25 / 50 / 75% — a square sub) */
-#define FS_NENG 5u                               /* 2: DX, six operators (fs_dx.h); 3: FM3, three operators; 4: CHIP */
+#define FS_NENG 5u                               /* 2: unused (was DX); 3: FM3, three operators; 4: CHIP */
 static volatile uint8_t fs_eng;                 /* the keys' sound's */
 /* (3.9) the voices' filter (FILTER, the sound's 4th page): 0-3 the state-variable filter's LP / HP / BP / NOTCH, 12 dB;
  * 4-7 a four-stage ladder (our own: one-pole stages, zero-delay each, the feedback a sample late,
@@ -132,7 +132,6 @@ typedef struct {
 } fs_voice_t;
 static fs_voice_t fs_v[FS_NV];
 static uint8_t fs_last_note[4] = {255, 255, 255, 255};   /* (3.2) GLIDE: the last note each sound played (255: none) */
-#include "fs_dx.h"                              /* the DX engine (its voices' operators) */
 static volatile int32_t fs_live_amp = 65536;    /* the keys' level (the mixer's LIVE), Q16 */
 static volatile uint8_t fs_keys_glide;          /* (3.2) GLIDE: the keys' glide (GLOBAL, SEL, 4th knob; faded.c keeps it) */
 static uint32_t fs_vcount;
@@ -224,7 +223,6 @@ static fs_voice_t *fs_note_on(uint16_t id, uint8_t note, uint8_t bank)
         v->gl = ONE - pan; v->gr = ONE + pan;
         v->amp = fs_live_amp; v->bright = 0; v->gate = -1; v->atk_mul = v->rel_mul = ONE; v->bank = bank;
         fs_glide_start(v, bank, note);            /* (3.2) GLIDE: from the sound's previous note */
-        fs_dx_on(best, 0);                      /* (the DX engine's operators: from silence) */
         return v;
     }
 }
@@ -354,7 +352,7 @@ static int32_t fs_clip(int32_t x)                /* Q16 in -> Faded Signal's sof
 
 /* ---- the voices: the four sounds a voice may play (0 the keys' (fs_p), 1 HEX's, 2 CHORD's, 3 the FM lane's), worked out
  * once a block; then voices lo..hi-1 into L R. Core 0 renders the first half, core 1 (when it runs) the second */
-typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, dxi, ft; } fs_bank_t;
+typedef struct { int32_t wave, sub, sus, a_c, r_c, d_c, k_q16, cut0, env_amt, ratio, fm_depth; uint32_t att_s, rel_s, det_q16, eng, fmamt, ft; } fs_bank_t;
 static fs_bank_t fs_bk[4];
 static int32_t fs_vbend, fs_vpw;
 
@@ -401,7 +399,6 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
     const int32_t bend = fs_vbend, pw = fs_vpw;
     const uint32_t n = fs_vn;
     uint32_t vi, b;
-    int32_t dx_out[DX_N];                       /* (its own: either core) */
         for (vi = lo; vi < hi; vi++) {
             fs_voice_t *v = &fs_v[vi];
             uint32_t base_inc;
@@ -418,10 +415,10 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
             const int32_t a_c = bk[v->bank].a_c, r_c = bk[v->bank].r_c, d_c = bk[v->bank].d_c;
             const int32_t k_q16 = bk[v->bank].k_q16, cut0 = bk[v->bank].cut0, env_amt = bk[v->bank].env_amt;
             const uint32_t att_s = bk[v->bank].att_s, rel_s = bk[v->bank].rel_s, det_q16 = bk[v->bank].det_q16;
-            const uint32_t fm = bk[v->bank].eng == 1u, dx = bk[v->bank].eng == 2u, fm3 = bk[v->bank].eng == 3u, chip = bk[v->bank].eng == 4u;
+            const uint32_t fm = bk[v->bank].eng == 1u, fm3 = bk[v->bank].eng == 3u, chip = bk[v->bank].eng == 4u;
             const int32_t ratio = bk[v->bank].ratio, fm_depth = bk[v->bank].fm_depth;
             const uint32_t ft = bk[v->bank].ft, ltap = ft >= 4u ? ft - 3u : 0u;   /* (3.9) the filter; the ladder's stages */
-            if (v->glide_step) {                  /* (3.2) GLIDE: the pitch slides to the note's (analog / FM; DX jumps) */
+            if (v->glide_step) {                  /* (3.2) GLIDE: the pitch slides to the note's (every engine) */
                 uint32_t target = fs_note_inc(v->note);
                 base_inc = v->glide_inc;
                 v->glide_inc = (uint32_t)((int32_t)v->glide_inc + v->glide_step);
@@ -477,13 +474,6 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                 if (ld == LFO_AMP) { int32_t a = ONE - (fs_lfo_d - lv); gle = mul16(gle, a); gre = mul16(gre, a); }
                 else if (ld == LFO_PAN) { gle = mul16(gle, ONE - lv); gre = mul16(gre, ONE + lv); }
                 if (fs_sc_mask >> v->bank & 1u) { gle = mul16(gle, fs_sc_g[b]); gre = mul16(gre, fs_sc_g[b]); }   /* the sidechain */
-                if (dx) {                               /* DX: MSFA's note, its own envelopes only (no filter, no ours): */
-                    int32_t pk = 0;                     /* the voice ends when it's let go and its sound has faded */
-                    fs_dx_block(vi, bk[v->bank].dxi, v->note, st == 2u, bend, bk[v->bank].fmamt, dx_out);
-                    for (j = 0; j < m; j++) { int32_t a = dx_out[j] < 0 ? -dx_out[j] : dx_out[j]; if (a > pk) pk = a; }
-                    env = st == 2u && (pk >> 10) < 40 ? 0 : 1 << 28;   /* (~ -64 dB) */
-                    e15 = 32767; de15 = 0;
-                }
                 if (fm) {                               /* FM: the modulators' steps, the index (a quarter, then the envelope) */
                     inc4 = (uint32_t)(((uint64_t)inc1 * (uint32_t)ratio) >> 16);
                     inc5 = (uint32_t)(((uint64_t)inc2 * (uint32_t)ratio) >> 16);
@@ -497,7 +487,6 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
 #define BLEP(t, dt) ((t) < (dt) || (t) > ONE - (dt) ? fs_blep(t, dt) : 0)   /* (only near an edge) */
                 for (j = 0; j < m; j++) {
                     int32_t t1, t2, s1, s2, q, o, x, v1, v2, v3, y;
-                    if (dx) { y = dx_out[j] >> 10; goto mix; }   /* DX: its block as it is */
                     if (chip) {                          /* CHIP: one square (duty from WAVE) + a square sub — a GBA channel, no detune */
                         int32_t di = (wv >> 14) & 3u;    /* WAVE picks the duty: 12.5 / 25 / 50 / 75% */
                         int32_t th = di == 0 ? 8192 : di == 1 ? 16384 : di == 2 ? 32768 : 49152;
@@ -566,7 +555,6 @@ static void fs_voices(uint32_t lo, uint32_t hi, int32_t *syn_l, int32_t *syn_r, 
                     }
                     y = (int32_t)(((int64_t)v2 * e15) >> 15);   /* x the envelope (Q15) */
                     e15 += de15;
-                mix:
                     syn_l[b + j] += mul16(y, gle);
                     syn_r[b + j] += mul16(y, gre);
                     dsend[b + j] += mul16(y, dsend_v);   /* (3.2) the voice's sends */
@@ -634,7 +622,6 @@ static void fs_audio(int32_t *out, uint32_t n)
             fs_bk[bi].ratio = FS_FM_RATIO[pp[P_WAVE] * 12u / 128u];
             fs_bk[bi].fm_depth = pp[P_ENVAMT] * 1548;               /* FM: up to 3 cycles of index, Q16 */
             fs_bk[bi].fmamt = pp[P_ENVAMT];
-            fs_bk[bi].dxi = pp[P_WAVE] * FS_DX_N / 128u;           /* DX: WAVE picks the patch */
         }
         pwm_ph += n * 26295u;                   /* 0.27 Hz (2^32 x 0.27 / 44100 a frame) */
         fs_vpw = 32768 + ((fs_sin(pwm_ph) * 20972) >> 15);   /* 0.5 + 0.32 sin */
