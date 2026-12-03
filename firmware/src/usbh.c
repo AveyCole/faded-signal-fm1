@@ -9,7 +9,8 @@
  * LLVM IR: usb_h_chirp_and_reset, usb0_h_ep_read, usb_h_ep_write); the register layer is hal/fm1_usbh.h.
  *
  *   uh_attach(b)            something on the port: bus reset, enumerate (through a hub too), mass storage
- *                           ready (INQUIRY, TEST UNIT READY, READ CAPACITY); b: 512 bytes of scratch. 0 = ready
+ *                           ready (INQUIRY, TEST UNIT READY, READ CAPACITY); b: 512 bytes of scratch. 0 = a disk
+ *                           ready, 1 = a phone (MTP, mtp.h) with its session open
  *   uh_read(lba, n, buf)    n 512-byte sectors (n <= 8: buf holds 4 KiB). 0 = read
  *   uh.stage, uh.code       where the last attach failed (the screen shows it) */
 #include "fm1_usbh.h"
@@ -24,6 +25,7 @@ static struct {
     uint32_t tag, blocks;
     int8_t code;
     uint8_t stage;
+    uint8_t mtp;                                        /* the device is a phone (MTP), not a disk */
 } uh;
 
 static uint32_t uh_le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -246,6 +248,8 @@ static void uh_clear_halt(uint32_t ep)                  /* CLEAR_FEATURE(ENDPOIN
         sie_wr(S_TXCSR1, 0x40u);
 }
 
+#include "mtp.h"
+
 /* ---- mass storage, bulk-only: CBW, data, CSW */
 static int uh_scsi(const uint8_t *cb, uint32_t cblen, uint8_t *buf, uint32_t len, uint32_t in)
 {
@@ -293,11 +297,12 @@ static int uh_read(uint32_t lba, uint32_t n, uint8_t *buf)
     return r < 0 ? r : 0;
 }
 
-/* ---- enumeration: 1 a disk (its bulk endpoints in uh.d), 2 a hub, < 0 neither */
+/* ---- enumeration: 1 a disk (its bulk endpoints in uh.d), 2 a hub, 3 a phone (MTP), < 0 none of them */
 static int uh_enum(uh_dev_t *d, uint32_t addr, uint8_t *b)
 {
-    int n, i, msc = 0, hub;
-    uint32_t cfg;
+    int n, i, msc = 0, mtp = 0, hub;
+    uint32_t cfg, cls, sub, pro;
+    uint8_t m_in = 0, m_out = 0;
     d->addr = 0; d->mp0 = 8; d->in = d->out = 0;
     if (uh_ctl(d, 0x80u, 6u, 0x0100u, 0, 8, b) < 8)
         return UH_BADDEV;
@@ -313,21 +318,28 @@ static int uh_enum(uh_dev_t *d, uint32_t addr, uint8_t *b)
         return UH_BADDEV;
     cfg = b[5];
     for (i = 0; i + 1 < n && b[i] >= 2u; i += b[i]) {
-        if (b[i + 1] == 4u && i + 7 < n) {              /* an interface: mass storage, bulk-only (any subclass) */
-            msc = b[i + 5] == 8u && b[i + 7] == 0x50u;
-            if (b[i + 5] == 9u)
+        if (b[i + 1] == 4u && i + 7 < n) {              /* an interface: mass storage, bulk-only (any subclass); */
+            cls = b[i + 5]; sub = b[i + 6]; pro = b[i + 7];   /* or MTP: still image 6/1/1 (Android now), */
+            msc = cls == 8u && pro == 0x50u;                    /* vendor FF/FF/0 (older Android) */
+            mtp = (cls == 6u && sub == 1u && pro == 1u) || (cls == 0xFFu && sub == 0xFFu && pro == 0u);
+            if (cls == 9u)
                 hub = 1;
-        } else if (b[i + 1] == 5u && msc && i + 3 < n && (b[i + 3] & 3u) == 2u) {
-            if (b[i + 2] & 0x80u)
-                d->in = b[i + 2];
-            else
-                d->out = b[i + 2];
+        } else if (b[i + 1] == 5u && i + 3 < n && (b[i + 3] & 3u) == 2u) {
+            if (msc) {
+                if (b[i + 2] & 0x80u) d->in = b[i + 2]; else d->out = b[i + 2];
+            } else if (mtp && !(d->in && d->out)) {
+                if (b[i + 2] & 0x80u) m_in = b[i + 2]; else m_out = b[i + 2];
+            }
         }
     }
     if (uh_ctl(d, 0x00u, 9u, cfg, 0, 0, 0) < 0)         /* SET_CONFIGURATION */
         return UH_BADDEV;
     if (d->in && d->out)
-        return 1;
+        return 1;                                       /* (a disk first, if it is both) */
+    if (m_in && m_out) {
+        d->in = m_in; d->out = m_out;
+        return 3;
+    }
     return hub ? 2 : UH_NOTMSC;
 }
 
@@ -358,8 +370,8 @@ static int uh_hub(uh_dev_t *h, uint8_t *b)
         if (st & 0x200u)
             continue;                                   /* low speed: a keyboard, a mouse; not a disk */
         fm1_delay_ms(20);
-        if ((r = uh_enum(&uh.d, 2, b)) == 1)
-            return 1;
+        if ((r = uh_enum(&uh.d, 2, b)) == 1 || r == 3)
+            return r;
     }
     return r;
 }
@@ -386,14 +398,21 @@ static int uh_attach(uint8_t *b)
     if ((r = uh_bus_reset()) != 0)
         return uh_fail(UHS_RESET, r);
     r = uh_enum(&h, 1, b);
-    if (r == 1)
+    if (r == 1 || r == 3)
         uh.d = h;
     else if (r == 2) {
-        if ((r = uh_hub(&h, b)) != 1)
+        if ((r = uh_hub(&h, b)) != 1 && r != 3)
             return uh_fail(UHS_HUB, r);
     } else
         return uh_fail(UHS_ENUM, r);
     uh_bulk_setup();
+    uh.mtp = r == 3;
+    if (uh.mtp) {                                       /* a phone: a session, and that is all */
+        fm1_delay_ms(200);
+        if ((r = mtp_open()) != 0)
+            return uh_fail(UHS_MSC, r);
+        return 1;
+    }
     uh_scsi(INQ, 6, b, 36, 1);                          /* (some sticks want it before anything else) */
     for (i = 0; i < 30u; i++) {                         /* up to ~3 s: a card reader's card wakes up */
         if (uh_scsi(TUR, 6, 0, 0, 0) == 0)

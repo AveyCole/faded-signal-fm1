@@ -16,7 +16,7 @@ static void fm1_irq_on(void) {}
 static FILE *disk;
 static uint32_t reads;
 /* the host driver's surface (usbh.c) */
-enum { UH_NODEV = -5 };
+enum { UH_TIMEOUT = -1, UH_ERR = -3, UH_NODEV = -5, UH_NOTMSC = -7 };
 static uint8_t ep0buf[68];
 static struct { uint8_t config, detached; } usb;
 static int plugged = 1;
@@ -29,6 +29,9 @@ static int uh_read(uint32_t lba, uint32_t n, uint8_t *buf)
     return fread(buf, 512, n, disk) == n ? 0 : -3;
 }
 static int uh_attach(uint8_t *b) { (void)b; return plugged ? 0 : UH_NODEV; }
+static int uh_out(const uint8_t *p, uint32_t n) { (void)p; (void)n; return UH_ERR; }   /* (no phone here: phone_test.c) */
+static int uh_in(uint8_t *p, uint32_t n) { (void)p; (void)n; return UH_ERR; }
+#include "../firmware/src/mtp.h"
 static uint32_t fm1_usbh_se0(void) { return !plugged; }
 static void fm1_usbh_phy_on(void *p) { (void)p; }
 static void fm1_usb_off(void) {}

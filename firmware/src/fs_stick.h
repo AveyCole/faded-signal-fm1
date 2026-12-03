@@ -11,7 +11,9 @@
  * A ring holds STK_RING frames ahead of the voice; the main loop keeps it filled (stk_service). Frame f of a
  * file sits at pre[f] below STK_PRE, at ring[f % STK_RING] above, and plays once f < wr (the ISR waits for it).
  * Files: 16-bit PCM, mono or stereo (mixed to mono), 8..48 kHz, in the disk's top folder; a file in more than
- * STK_NRUN pieces is refused (FRAG). Nothing is kept over a power-off: USB starts as a DEVICE every time. */
+ * STK_NRUN pieces is refused (FRAG). Nothing is kept over a power-off: USB starts as a DEVICE every time.
+ * An Android phone works too (MTP, mtp.h), in "File transfer": the WAVs in a folder named FM1 at the top of
+ * its storage. A phone's file is read by its offset, so it has one "piece" and is never FRAG. */
 #if FELUCCA_USBH && !defined(DINGHY_HOST)
 #define STK 1
 #else
@@ -36,6 +38,7 @@ typedef struct {
     volatile uint32_t gen;                      /* hits (the ISR counts them) */
     volatile uint8_t ok;                        /* ready to play */
     uint8_t ch, file, sel, nrun, err;           /* file / sel: loaded / wanted, 1-based (0 none) */
+    uint32_t h;                                 /* a phone's: the file's object handle */
     uint32_t n, rate, data_off;                 /* frames, Hz, the samples' first byte in the file */
     stk_run_t run[STK_NRUN];
 } stk_trk_t;
@@ -47,11 +50,11 @@ typedef struct {
     uint32_t sec_lba;
     uint32_t nf, sel_t, poll_t;
     uint32_t fat_lba, data_lba, root, root_n, nclus, spc;   /* root: FAT32 its cluster, FAT16 its first sector */
-    uint8_t st, fat32, lost;                    /* st: 0 waiting for a disk, 1 ready, 2 a disk we cannot read */
+    uint8_t st, fat32, lost, mtp;               /* st: 0 waiting for a disk, 1 ready, 2 a disk we cannot read; mtp a phone */
     uint8_t why;                                /* st 2: what (STK_W_*) */
 } stk_t;
 _Static_assert(sizeof(stk_t) <= 6144u, "the stick's state fits its place");
-enum { STK_W_USB = 1, STK_W_DISK, STK_W_FAT };
+enum { STK_W_USB = 1, STK_W_DISK, STK_W_FAT, STK_W_NOTMSC, STK_W_LOCK, STK_W_NODIR };   /* (from NOTMSC on: tried again) */
 #define S ((stk_t *)(void *)(dly_l + STK_ST))
 #define STK_BUF ((uint8_t *)(void *)(dly_l + STK_SCR))
 static int16_t *stk_pre(uint32_t t) { return dly_l + t * STK_PRE; }
@@ -200,10 +203,77 @@ static void stk_list(void)                      /* the top folder's WAVs, in S->
     }
 }
 
+/* ---- a phone (MTP): the top of each storage for a folder FM1, its WAVs listed. < 0: none (S->why says) */
+#if FELUCCA_USBH
+static int stk_name_is(const uint8_t *s16, uint32_t n, const char *w)   /* an MTP string (UTF-16) == w, any case */
+{
+    uint32_t i;
+    for (i = 0; w[i]; i++) if (i >= n || stk_up(stk_le16(s16 + 2u * i)) != w[i]) return 0;
+    return i + 1u == n;                         /* (n counts the closing 0) */
+}
+static uint32_t stk_mtp_handles(uint32_t store, uint32_t parent)   /* into S->sec (<= 128), how many */
+{
+    uint32_t n = 0, c;
+    if (mtp_tx(MTP_HANDLES, 3, store, 0, parent, STK_BUF, 4096u, &n) != MTP_OK || n < 4u) return 0;
+    c = uh_le32(STK_BUF);
+    if (c > (n - 4u) / 4u) c = (n - 4u) / 4u;
+    if (c > 128u) c = 128u;
+    memcpy(S->sec, STK_BUF + 4, c * 4u);
+    S->sec_lba = 0xFFFFFFFFu;
+    return c;
+}
+static int stk_mtp_list(void)
+{
+    uint32_t ids[4], ns = 0, si, c, i, j, n, dir = 0, store = 0, fmt, size, len;
+    S->nf = 0; S->why = 0;
+    if (mtp_tx(MTP_STORAGE_IDS, 0, 0, 0, 0, STK_BUF, 4096u, &n) != MTP_OK || n < 4u) return -1;
+    ns = uh_le32(STK_BUF);
+    if (ns > 4u) ns = 4u;
+    if (ns > (n - 4u) / 4u) ns = (n - 4u) / 4u;
+    for (i = 0; i < ns; i++) ids[i] = uh_le32(STK_BUF + 4u + 4u * i);
+    if (!ns) { S->why = STK_W_LOCK; return -1; }   /* (a locked phone shows no storage) */
+    for (si = 0; si < ns && !dir; si++) {
+        c = stk_mtp_handles(ids[si], 0xFFFFFFFFu);
+        for (i = 0; i < c && !dir; i++) {
+            uint32_t h = uh_le32(S->sec + 4u * i);
+            if (mtp_tx(MTP_INFO, 1, h, 0, 0, STK_BUF, 4096u, &n) != MTP_OK || n < 53u) continue;
+            len = STK_BUF[52];
+            if (stk_le16(STK_BUF + 4) == MTP_FOLDER && n >= 53u + 2u * len && stk_name_is(STK_BUF + 53, len, "FM1")) {
+                dir = h; store = ids[si];
+            }
+        }
+    }
+    if (!dir) { S->why = STK_W_NODIR; return -1; }
+    c = stk_mtp_handles(store, dir);
+    for (i = 0; i < c && S->nf < STK_NF; i++) {
+        uint32_t h = uh_le32(S->sec + 4u * i);
+        char nm[32];
+        stk_file_t *f = &S->f[S->nf];
+        if (mtp_tx(MTP_INFO, 1, h, 0, 0, STK_BUF, 4096u, &n) != MTP_OK || n < 53u) continue;
+        fmt = stk_le16(STK_BUF + 4); size = uh_le32(STK_BUF + 8); len = STK_BUF[52];
+        if (fmt == MTP_FOLDER || size <= 44u || size == 0xFFFFFFFFu || !len || n < 53u + 2u * len) continue;
+        for (j = 0; j + 1u < len && j < 31u; j++) nm[j] = stk_up(stk_le16(STK_BUF + 53u + 2u * j));
+        nm[j] = 0;
+        if (j < 5u || nm[0] == '.' || nm[j - 4u] != '.' || nm[j - 3u] != 'W' || nm[j - 2u] != 'A' || nm[j - 1u] != 'V') continue;
+        nm[j - 4u] = 0;
+        for (j = 0; nm[j] && j < 15u; j++) f->name[j] = nm[j];
+        f->name[j] = 0;
+        f->clus = h; f->size = size;
+        S->nf++;
+    }
+    return 0;
+}
+static int stk_rd(const stk_trk_t *k, uint32_t lba, uint32_t ns, uint8_t *b)
+{
+    return S->mtp ? mtp_read(k->h, lba, ns, b) : uh_read(lba, ns, b);
+}
+#endif
+
 /* ---- a file on a drum */
 static int stk_runs(stk_trk_t *k, const stk_file_t *f)
 {
     uint32_t need = (f->size + 511u) >> 9, have = 0, c = f->clus, nr = 0, lba;
+    if (S->mtp) { k->run[0].lba = 0; k->run[0].n = need; k->nrun = 1; k->h = f->clus; return 0; }   /* (by offset) */
     while (have < need) {
         if (!stk_clus_ok(c)) return -1;
         lba = stk_clus_lba(c);
@@ -260,7 +330,7 @@ static uint32_t stk_load(uint32_t t, uint32_t f, uint32_t want, int16_t *dst, ui
     ns = (off + want * bpf + 511u) >> 9;
     if (ns > 8u) ns = 8u;
     if (!stk_map(k, byte >> 9, &lba, &ns)) return 0;
-    if (uh_read(lba, ns, STK_BUF)) { S->lost = 1; return 0; }
+    if (stk_rd(k, lba, ns, STK_BUF)) { S->lost = 1; return 0; }
     n = (ns * 512u - off) / bpf;
     if (n > want) n = want;
     b += off;
@@ -282,7 +352,7 @@ static void stk_assign(uint32_t t)              /* the wanted file onto drum t: 
     if (!k->sel || k->sel > S->nf) { k->file = 0; return; }
     f = &S->f[k->sel - 1u];
     if (stk_runs(k, f)) { k->err = 2; return; }                 /* FRAG */
-    if (!stk_map(k, 0, &lba, &ns) || uh_read(lba, ns, STK_BUF)) { S->lost = 1; return; }
+    if (!stk_map(k, 0, &lba, &ns) || stk_rd(k, lba, ns, STK_BUF)) { S->lost = 1; return; }
     if (stk_wav(k, STK_BUF, ns * 512u, f->size)) { k->err = 1; return; }   /* not a WAV we play */
     pre = k->n < STK_PRE ? k->n : STK_PRE;
     for (got = 0; got < pre;) {
@@ -350,13 +420,20 @@ static void stk_service(void)                   /* the main loop, every pass */
     if (!stk_on) return;
     if (S->st != 1u) {                          /* waiting for a disk (or one we cannot read) */
         if (fm1_usbh_se0()) { S->st = 0; S->why = 0; return; }
-        if (S->st == 2u || fm1_ms - S->poll_t < 500u) return;   /* (2: until it is pulled out) */
+        if (fm1_ms - S->poll_t < 500u) return;
+        if (S->st == 2u && (S->why < STK_W_NOTMSC || fm1_ms - S->poll_t < 3000u)) return;   /* (a disk: until it is
+                                                   pulled out; a phone not yet in File transfer, locked, no FM1: again) */
         S->poll_t = fm1_ms;
         r = uh_attach(STK_BUF);
         if (r == UH_NODEV) return;
-        if (r) { S->st = 2; S->why = STK_W_USB; return; }
-        if ((r = stk_mount()) != 0) { S->st = 2; S->why = r == -1 ? STK_W_DISK : STK_W_FAT; return; }
-        stk_list();
+        if (r < 0) { S->st = 2; S->why = r == UH_NOTMSC ? STK_W_NOTMSC : STK_W_USB; return; }
+        S->mtp = r == 1;
+        if (S->mtp) {
+            if (stk_mtp_list()) { S->st = 2; if (S->why < STK_W_LOCK) S->why = STK_W_USB; return; }
+        } else {
+            if ((r = stk_mount()) != 0) { S->st = 2; S->why = r == -1 ? STK_W_DISK : STK_W_FAT; return; }
+            stk_list();
+        }
         S->st = 1;
         return;
     }
@@ -377,7 +454,8 @@ static void stk_status(char *s)                 /* the FILE column: the drum's f
     const char *w;
     uint32_t i;
     if (!stk_on) w = "--";
-    else if (S->st == 2u) w = S->why == STK_W_FAT ? "NO FAT" : S->why == STK_W_DISK ? "NO DISK" : "USB ERR";
+    else if (S->st == 2u) w = S->why == STK_W_FAT ? "NO FAT" : S->why == STK_W_DISK ? "NO DISK" : S->why == STK_W_NOTMSC ? "XFER ON?" :
+                             S->why == STK_W_LOCK ? "UNLOCK" : S->why == STK_W_NODIR ? "NO FM1" : "USB ERR";
     else if (S->st != 1u) w = "PWR HUB?";
     else if (!S->nf) w = "NO WAV";
     else if (k->sel != k->file) { w = S->f[k->sel ? k->sel - 1u : 0].name; if (!k->sel) w = "NONE"; }
