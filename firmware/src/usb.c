@@ -1312,3 +1312,10 @@ static void usb_detach(void)
     usb.up = 0;
     fm1_usb_off();
 }
+
+#ifndef FELUCCA_USBH
+#define FELUCCA_USBH 0
+#endif
+#if FELUCCA_USBH
+#include "usbh.c"                                       /* (Faded Signal 3.9) USB as a host: a stick, a card reader */
+#endif

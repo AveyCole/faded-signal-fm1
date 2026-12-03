@@ -746,6 +746,27 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
     uint32_t dec, i;
     g_params(t, st, p);                          /* the track's, with the step's locks: before anything reads p */
     g_midi_note(t, fs_midi.note[t], 2205);      /* (out, if the track has a channel: 50 ms) */
+#if STK
+    if (stk_ready(t)) {                         /* (3.9) a file from the USB stick: streamed (fs_stick.h) */
+        const uint32_t c1 = (uint32_t)p[G_COLOR] + 1u;
+        stk_trk_t *k = &((stk_t *)(void *)(dly_l + STK_ST))->t[t];
+        vol = mul16((int32_t)(p[G_VOL] * p[G_VOL]) * 4, g_xvel);
+        v->on = 0;
+        v->type = G_DV_STK; v->age = 0;
+        v->inc[2] = t; v->inc[1] = k->n;
+        v->inc[0] = (uint32_t)(((uint64_t)(((uint64_t)k->rate << 16) / 44100u) * (uint32_t)pitch_q16(((int32_t)p[G_PITCH] - 64) * 1536)) >> 16);
+        v->ph[0] = 0; v->ph[1] = 0;
+        stk_hit(t);
+        v->env = 1 << 24;
+        v->emul = p[G_DECAY] >= 127u ? 1 << 24 : fs_ecoef(FS_DECAY_SAMP[p[G_DECAY]]);
+        v->a1 = (int32_t)(c1 * c1 * 4u > 65536u ? 65536u : c1 * c1 * 4u);
+        v->drive = ONE + p[G_SHAPE] * 1548;
+        v->z1 = 0;
+        v->gl = mul16(vol, FS_PAN[p[G_PAN]]); v->gr = mul16(vol, FS_PAN[127u - p[G_PAN]]);
+        v->on = 1;
+        return;
+    }
+#endif
     if (fs_g.kit == G_KIT_USER && g_uk_ok && g_uk.s[t].len > 1u) {   /* the user's sample */
         uint32_t base = (uint32_t)(((uint64_t)g_uk.rate << 16) / 44100u), c1 = (uint32_t)p[G_COLOR] + 1u;
         vol = mul16((int32_t)(p[G_VOL] * p[G_VOL]) * 4, g_xvel);
@@ -814,9 +835,38 @@ static void g_trigger_drum(uint32_t t, uint32_t st)
     }
     v->on = 1;
 }
+#if STK
+_Static_assert(STK_ND == G_ND, "the stick kit has a file for each drum");
+static uint32_t stk_voice_pos(uint32_t t)
+{
+    const volatile fs_dv_t *v = &g_dv[t];
+    return v->on && v->type == G_DV_STK ? v->ph[0] : 0u;
+}
+static void stk_voice_off(uint32_t t)
+{
+    fm1_irq_off();
+    if (g_dv[t].type == G_DV_STK) g_dv[t].on = 0;
+    fm1_irq_on();
+}
+#endif
 static int32_t g_tick(fs_dv_t *v)
 {
     int32_t out, e8 = v->env >> 8;              /* Q16 */
+#if STK
+    if (v->type == G_DV_STK) {                  /* (3.9) a stick file: its frames as the main loop brings them */
+        uint32_t i = v->ph[0], t = v->inc[2];
+        int32_t a, b, x;
+        if (i + 1u >= v->inc[1] || v->env < 5033 || !stk_on) { v->on = 0; return 0; }
+        a = stk_at(t, i); b = stk_at(t, i + 1u);
+        if (a == -(1 << 30) || b == -(1 << 30)) return 0;   /* not here yet: wait for it (the disk is slow) */
+        x = (a + (int32_t)(((int64_t)(b - a) * (int32_t)v->ph[1]) >> 16)) << 1;   /* Q16 */
+        v->ph[1] += v->inc[0]; v->ph[0] += v->ph[1] >> 16; v->ph[1] &= 0xFFFFu;
+        v->z1 += mul16(v->a1, x - v->z1); x = v->z1;
+        if (v->drive > ONE) x = fs_softclip(mul16(x, v->drive));
+        v->env = dec24(v->env, v->emul);
+        return mul16(x, e8);
+    }
+#endif
     if (v->type == G_DV_SMP) {                  /* the user's sample, read in the flash, interpolated */
         uint32_t i = v->ph[0];
         int32_t a, b, x;

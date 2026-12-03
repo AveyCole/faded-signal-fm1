@@ -25,6 +25,9 @@ static void app_idle(void);
 #define LCD_MIRROR 1                            /* what is painted also goes to FM-1 Mirror: kit_mirror.h */
 #define CV_MAX (240u * 96u)                     /* the canvas: the page's strip is 240 x 92 */
 #define STORE_MAGIC 0x47534146u                 /* "FASG": Faded Signal's settings (never another firmware's) */
+#if !BOARD_SMK37 && !defined(FELUCCA_USBH)
+#define FELUCCA_USBH 1                          /* (3.9) USB as a host on GLOBAL: WAVs from a stick (fs_stick.h) */
+#endif
 #include "platform.c"
 
 /* the kit's MIDI in: notes play the synth chromatically (the pedal and the channel already applied) */
@@ -1085,12 +1088,19 @@ static void draw_page(uint32_t pg)
         uint32_t v = 0;
         s[0] = 0;
         if (pg == PG_GLOBAL) {
-            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", "GLIDE"}, *const G3[4] = {"RATE", "BATT", "", ""};
+            static const char *const G[4] = {"KEY", "TEMPO", "MIDI", "CPU"}, *const G2[4] = {"OUT", "THRU", "REC", "GLIDE"}, *const G3[4] = {"RATE", "BATT", STK ? "USB" : "", ""};
             static const char *const NR_RATE[4] = {"1/4", "1/8", "1/16", "1/32"};
             name = glob_bank == 2u ? G3[c] : glob_bank ? G2[c] : G[c];
+#if STK
+            if (glob_bank == 2u && c == 3u) name = stk_on ? G_TNAME[stk_trk] : "";   /* (3.9) the drum the FILE knob sets */
+#endif
             if (glob_bank == 2u) {                    /* (3.4) the third set (SEL): NOTE REPEAT's rate */
                 if (c == 0u) { put(s, nr_on ? NR_RATE[nr_rate] : "OFF"); v = nr_rate * 127u / 3u; }
                 else if (c == 1u) { if (batt_raw16) put_u(s, batt_raw16 / 16u); else put(s, "--"); v = batt_pct(batt_raw16 / 16u) * 127u / 100u; }   /* (3.7.2) raw, for calibrating */
+#if STK
+                else if (c == 2u) { put(s, stk_on ? "HOST" : "DEVICE"); v = stk_on ? 127u : 0u; }   /* (3.9) USB: a computer's, or a stick's */
+                else if (c == 3u && stk_on) { stk_status(s); v = stk_knob(); }
+#endif
                 else { s[0] = 0; v = 0; }
             } else if (glob_bank) {                    /* the second set (SEL): where the keys' notes go out, THRU */
                 if (c == 0u) { if (fs_midi.och) put_u(s, fs_midi.och); else put(s, "AS IN"); v = fs_midi.och * 127u / 16u; }
@@ -2213,6 +2223,10 @@ static void app_main(void)
         if (mirror_poll()) { draw_head(); name_drawn = info_drawn = page_drawn = ~0u; }
         if (backup_poll()) { platform_poll(); continue; }
         platform_poll();
+#if STK
+        if (g_track < G_ND) stk_trk = (uint8_t)g_track;   /* (3.9) the FILE knob's drum: the GROOVE page's */
+        stk_service();                           /* (3.9) the USB stick: plugged in, its files, the rings */
+#endif
 
         keys = fm1_in.notes;                     /* bit k: key k (0 = F3 .. 26 = G5) */
         down = keys & ~prev;
@@ -2571,6 +2585,10 @@ static void app_main(void)
                 else if (k == 2u) set.ch = (uint8_t)clampi((int32_t)set.ch + e, 0, 16);
             } else if (page == PG_GLOBAL && glob_bank == 2u) {   /* (3.4) NOTE REPEAT's rate */
                 if (k == 0u) nr_rate = (uint32_t)clampi((int32_t)nr_rate + (e > 0 ? 1 : -1), 0, 3);
+#if STK
+                else if (k == 2u) stk_host(e > 0);  /* (3.9) USB HOST: the computer's link off, the stick on */
+                else if (k == 3u) stk_turn(e);       /*       the drum's file */
+#endif
             } else if (page == PG_GLOBAL && glob_bank) {
                 if (k == 0u) { fs_midi.och = (uint8_t)clampi((int32_t)fs_midi.och + e, 0, 16); midi_och = fs_midi.och; }
                 else if (k == 1u) fs_midi.thru = e > 0 ? 1u : 0u;
@@ -2706,6 +2724,9 @@ static void app_main(void)
             for (k = 0; k < 6u; k++) sig = sig * 31u + fs_mod.sc[k];
             sig = sig * 31u + side_bank + REC_FREE * 7u;
             if (page == PG_GLOBAL && glob_bank == 2u) sig = sig * 31u + batt_raw16 / 16u;   /* (3.7.2) BATT, as it moves */
+#if STK
+            if (page == PG_GLOBAL && glob_bank == 2u) sig = sig * 31u + stk_sig();   /* (3.9) the stick's state */
+#endif
             if (page == PG_GLOBAL) sig = sig * 31u + nr_rate + nr_on * 7u + eng.glide * 131u;   /* (3.4) NOTE REPEAT's rate and on/off, and the keys' GLIDE: the knob's label */
             if (page != page_drawn || sig != page_sig) { page_drawn = page; page_sig = sig; draw_page(page); }
             if (fm1_ms - scope_t >= 66u) { scope_t = fm1_ms; draw_scope(fs_play, fs_gstep); }   /* ~15 a second */
